@@ -51,6 +51,10 @@ class Ticket(Base):
     
     sentiment = Column(String(50), nullable=True)
     summary = Column(Text, nullable=True)
+    suggested_reply = Column(Text, nullable=True)
+    escalation_reason = Column(Text, nullable=True)
+    target_team = Column(String(100), default="General Support", nullable=False)
+    needs_human_approval = Column(Boolean, default=False, nullable=False)
     
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)

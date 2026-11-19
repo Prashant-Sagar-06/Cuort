@@ -24,7 +24,9 @@ from backend.app.schemas.ticket import (
     TicketMessageResponse,
     TicketStatusUpdate,
     TicketAssignRequest,
-    TicketTimelineResponse
+    TicketTimelineResponse,
+    TicketApproveRequest,
+    TicketEscalateRequest
 )
 from backend.app.security.deps import get_current_user, require_role
 from backend.app.orchestrator.graph import execute_ticket_workflow
@@ -60,6 +62,10 @@ def build_ticket_response(ticket: Ticket) -> dict:
         "status": ticket.status,
         "sentiment": ticket.sentiment,
         "summary": ticket.summary,
+        "suggested_reply": ticket.suggested_reply,
+        "escalation_reason": ticket.escalation_reason,
+        "target_team": ticket.target_team,
+        "needs_human_approval": ticket.needs_human_approval,
         "created_at": ticket.created_at,
         "updated_at": ticket.updated_at,
     }
@@ -298,6 +304,87 @@ def assign_ticket_agent(
     db.commit()
     db.refresh(ticket)
 
+    return build_ticket_response(ticket)
+
+@router.post("/{ticket_id}/approve", response_model=TicketResponse)
+def approve_suggested_response(
+    ticket_id: uuid.UUID,
+    approve_in: TicketApproveRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.SUPPORT_AGENT, UserRole.ADMIN]))
+):
+    """
+    Support Agent / Admin human review endpoint:
+    Approves the AI suggested reply (with optional human edits) and posts it
+    to the customer conversation thread.
+    """
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+
+    reply_content = approve_in.edited_message or ticket.suggested_reply
+    if not reply_content or not reply_content.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No suggested reply exists to approve. Please enter a response message."
+        )
+
+    # Post message as the reviewing support agent
+    msg = TicketMessage(
+        ticket_id=ticket.id,
+        sender_id=current_user.id,
+        sender_type=MessageSenderType.AGENT,
+        message=reply_content.strip(),
+        is_internal_note=False
+    )
+    db.add(msg)
+
+    # Mark approved and clear draft
+    ticket.needs_human_approval = False
+    ticket.suggested_reply = None
+    ticket.status = TicketStatus.WAITING_CUSTOMER
+    ticket.assigned_agent_id = current_user.id
+
+    db.commit()
+    db.refresh(ticket)
+    return build_ticket_response(ticket)
+
+@router.post("/{ticket_id}/escalate", response_model=TicketResponse)
+def escalate_ticket(
+    ticket_id: uuid.UUID,
+    escalate_in: TicketEscalateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """
+    Escalate a ticket to specialized support tiers.
+    Can be invoked by customers or support agents.
+    """
+    ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
+
+    if current_user.role == UserRole.CUSTOMER and ticket.customer_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+
+    ticket.status = TicketStatus.ESCALATED
+    ticket.escalation_reason = escalate_in.reason
+    if escalate_in.target_team:
+        ticket.target_team = escalate_in.target_team
+    ticket.needs_human_approval = True
+
+    # Record internal note for audit
+    note = TicketMessage(
+        ticket_id=ticket.id,
+        sender_id=current_user.id,
+        sender_type=MessageSenderType.SYSTEM if current_user.role == UserRole.CUSTOMER else MessageSenderType.AGENT,
+        message=f"Ticket escalated by {current_user.full_name} ({current_user.role.value}): {escalate_in.reason}",
+        is_internal_note=True
+    )
+    db.add(note)
+
+    db.commit()
+    db.refresh(ticket)
     return build_ticket_response(ticket)
 
 @router.get("/{ticket_id}/timeline", response_model=TicketTimelineResponse)

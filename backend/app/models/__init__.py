@@ -9,6 +9,7 @@ from backend.app.models.ticket import (
     MessageSenderType
 )
 from backend.app.models.agent_run import AgentRun
+from backend.app.models.knowledge import KnowledgeDocument, KnowledgeChunk
 
 __all__ = [
     "Base",
@@ -20,5 +21,7 @@ __all__ = [
     "TicketPriority",
     "TicketStatus",
     "MessageSenderType",
-    "AgentRun"
+    "AgentRun",
+    "KnowledgeDocument",
+    "KnowledgeChunk"
 ]
