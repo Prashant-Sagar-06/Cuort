@@ -6,7 +6,16 @@ from backend.app.schemas.ticket import (
     TicketMessageCreate,
     TicketMessageResponse,
     TicketResponse,
-    TicketDetailResponse
+    TicketDetailResponse,
+    TicketApproveRequest,
+    TicketEscalateRequest,
+    AgentRunResponse,
+    TicketTimelineResponse
+)
+from backend.app.schemas.knowledge import (
+    KnowledgeDocumentResponse,
+    KnowledgeSearchResult,
+    KnowledgeSearchRequest
 )
 
 __all__ = [
@@ -21,5 +30,12 @@ __all__ = [
     "TicketMessageCreate",
     "TicketMessageResponse",
     "TicketResponse",
-    "TicketDetailResponse"
+    "TicketDetailResponse",
+    "TicketApproveRequest",
+    "TicketEscalateRequest",
+    "AgentRunResponse",
+    "TicketTimelineResponse",
+    "KnowledgeDocumentResponse",
+    "KnowledgeSearchResult",
+    "KnowledgeSearchRequest"
 ]

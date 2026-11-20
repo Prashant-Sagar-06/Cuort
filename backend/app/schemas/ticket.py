@@ -31,6 +31,13 @@ class TicketMessageResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+class TicketApproveRequest(BaseModel):
+    edited_message: Optional[str] = None
+
+class TicketEscalateRequest(BaseModel):
+    reason: str
+    target_team: Optional[str] = "Tier 2 Escalations"
+
 class TicketResponse(BaseModel):
     id: uuid.UUID
     ticket_number: str
@@ -46,6 +53,10 @@ class TicketResponse(BaseModel):
     status: TicketStatus
     sentiment: Optional[str] = None
     summary: Optional[str] = None
+    suggested_reply: Optional[str] = None
+    escalation_reason: Optional[str] = None
+    target_team: Optional[str] = "General Support"
+    needs_human_approval: bool = False
     created_at: datetime
     updated_at: datetime
 

@@ -23,9 +23,17 @@ class TicketWorkflowState(TypedDict, total=False):
     requires_escalation: Optional[bool]
     escalation_reason: Optional[str]
 
-    # Future Agents (Week 3/4)
+    # Agent 4: Response Generator
     suggested_reply: Optional[str]
+    response_confidence: Optional[float]
     knowledge_references: Optional[List[Dict[str, Any]]]
+
+    # Agent 5: Escalation Manager outputs
+    decision: Optional[str]
+    target_team: Optional[str]
+    recommended_action: Optional[str]
+    is_safe_to_send: Optional[bool]
+    needs_human_approval: Optional[bool]
 
     # Execution telemetry & audit trail
     agent_logs: List[Dict[str, Any]]
