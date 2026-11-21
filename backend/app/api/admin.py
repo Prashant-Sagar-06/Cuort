@@ -1,0 +1,60 @@
+from typing import Dict, Any
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+
+from backend.app.database import get_db
+from backend.app.models.user import User, UserRole
+from backend.app.models.ticket import Ticket, TicketStatus, TicketPriority
+from backend.app.models.agent_run import AgentRun
+from backend.app.models.knowledge import KnowledgeDocument
+from backend.app.security.deps import require_role
+
+router = APIRouter()
+
+@router.get("/analytics")
+def get_admin_analytics(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.ADMIN, UserRole.SUPPORT_AGENT]))
+) -> Dict[str, Any]:
+    """
+    Administrative analytics dashboard:
+    Ticket volumes, resolution rates, escalation breakdown, and AI telemetry.
+    """
+    total_tickets = db.query(func.count(Ticket.id)).scalar() or 0
+    open_tickets = db.query(func.count(Ticket.id)).filter(Ticket.status == TicketStatus.OPEN).scalar() or 0
+    in_progress = db.query(func.count(Ticket.id)).filter(Ticket.status == TicketStatus.IN_PROGRESS).scalar() or 0
+    escalated = db.query(func.count(Ticket.id)).filter(Ticket.status == TicketStatus.ESCALATED).scalar() or 0
+    waiting_customer = db.query(func.count(Ticket.id)).filter(Ticket.status == TicketStatus.WAITING_CUSTOMER).scalar() or 0
+    resolved = db.query(func.count(Ticket.id)).filter(Ticket.status.in_([TicketStatus.RESOLVED, TicketStatus.CLOSED])).scalar() or 0
+    needs_approval = db.query(func.count(Ticket.id)).filter(Ticket.needs_human_approval == True).scalar() or 0
+
+    # Category breakdown
+    cat_rows = db.query(Ticket.category, func.count(Ticket.id)).group_by(Ticket.category).all()
+    categories = {cat: count for cat, count in cat_rows if cat}
+
+    # Priority breakdown
+    pri_rows = db.query(Ticket.priority, func.count(Ticket.id)).group_by(Ticket.priority).all()
+    priorities = {p.value if hasattr(p, "value") else str(p): count for p, count in pri_rows if p}
+
+    # Total AI Agent Runs
+    total_agent_runs = db.query(func.count(AgentRun.id)).scalar() or 0
+    total_knowledge_docs = db.query(func.count(KnowledgeDocument.id)).scalar() or 0
+
+    return {
+        "overview": {
+            "total_tickets": total_tickets,
+            "open_tickets": open_tickets,
+            "in_progress": in_progress,
+            "escalated": escalated,
+            "waiting_customer": waiting_customer,
+            "resolved": resolved,
+            "needs_human_approval": needs_approval,
+            "total_knowledge_documents": total_knowledge_docs,
+            "total_agent_runs": total_agent_runs
+        },
+        "breakdown": {
+            "by_category": categories,
+            "by_priority": priorities
+        }
+    }
