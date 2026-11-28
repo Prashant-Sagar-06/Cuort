@@ -1,9 +1,51 @@
 import json
+import math
 import time
 from typing import Dict, Any, List
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
 from backend.app.config import settings
+
+
+def has_verifiable_citations(
+    citations: Any,
+    passages: List[Dict[str, Any]]
+) -> bool:
+    """Require every citation to match a retrieved source and exact excerpt."""
+    if not isinstance(citations, list) or not citations:
+        return False
+
+    for citation in citations:
+        if not isinstance(citation, dict):
+            return False
+
+        title = citation.get("document_title")
+        page = citation.get("page")
+        excerpt = citation.get("excerpt")
+        if (
+            not isinstance(title, str)
+            or not isinstance(page, int)
+            or isinstance(page, bool)
+            or not isinstance(excerpt, str)
+            or not excerpt.strip()
+        ):
+            return False
+
+        citation_matches_passage = False
+        for passage in passages:
+            metadata = passage.get("metadata_json") or {}
+            if (
+                passage.get("document_title") == title
+                and metadata.get("page") == page
+                and excerpt.strip() in passage.get("content", "")
+            ):
+                citation_matches_passage = True
+                break
+        if not citation_matches_passage:
+            return False
+
+    return True
+
 
 RESPONSE_SYSTEM_PROMPT = """You are Agent 4 (Response Generator) for Cuort, an AI-powered customer support management system.
 Your job is to draft a helpful, empathetic, and professional response to a customer complaint.
@@ -92,16 +134,33 @@ def run_response_agent(
         content = content.strip()
 
         result = json.loads(content)
+        suggested_reply = result.get("suggested_reply")
+        confidence = result.get("confidence")
+        if not isinstance(suggested_reply, str) or not suggested_reply.strip():
+            raise ValueError("The response model returned an empty reply")
+        if (
+            isinstance(confidence, bool)
+            or not isinstance(confidence, (int, float))
+            or not math.isfinite(confidence)
+            or not 0 <= confidence <= 1
+        ):
+            raise ValueError("The response model returned an invalid confidence score")
+
+        citations = result.get("citations")
+        is_fully_grounded = (
+            result.get("is_fully_grounded") is True
+            and has_verifiable_citations(citations, passages)
+        )
         execution_time_ms = int((time.time() - start_time) * 1000)
 
         return {
             "status": "success",
             "execution_time_ms": execution_time_ms,
             "data": {
-                "suggested_reply": result.get("suggested_reply", ""),
-                "citations": result.get("citations", []),
-                "is_fully_grounded": result.get("is_fully_grounded", True),
-                "confidence": float(result.get("confidence", 0.9))
+                "suggested_reply": suggested_reply.strip(),
+                "citations": citations if isinstance(citations, list) else [],
+                "is_fully_grounded": is_fully_grounded,
+                "confidence": float(confidence)
             }
         }
     except Exception as e:

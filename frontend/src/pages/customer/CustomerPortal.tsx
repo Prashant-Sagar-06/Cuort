@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { isAxiosError } from 'axios'
 import { api } from '../../services/api'
 import type { Ticket, TicketMessage } from '../../services/api'
 import { Sidebar } from '../../components/Sidebar'
@@ -56,7 +57,28 @@ export const CustomerPortal: React.FC = () => {
   }
 
   useEffect(() => {
-    fetchTickets()
+    let ignore = false
+    const init = async () => {
+      try {
+        const res = await api.get<Ticket[]>('/tickets')
+        if (!ignore) {
+          setTickets(res.data)
+          if (res.data.length > 0) {
+            void loadTicketDetail(res.data[0].id)
+          }
+        }
+      } catch (err) {
+        console.error(err)
+      } finally {
+        if (!ignore) {
+          setLoading(false)
+        }
+      }
+    }
+    void init()
+    return () => {
+      ignore = true
+    }
   }, [])
 
   const handleRefresh = async () => {
@@ -102,8 +124,9 @@ export const CustomerPortal: React.FC = () => {
       setNewDescription('')
       await fetchTickets()
       await loadTicketDetail(res.data.id)
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Failed to submit ticket.')
+    } catch (err: unknown) {
+      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined
+      setError(detail || 'Failed to submit ticket.')
     } finally {
       setSubmitting(false)
     }
@@ -122,19 +145,19 @@ export const CustomerPortal: React.FC = () => {
   }
 
   return (
-    <div className="flex h-screen bg-[#08090a] text-zinc-100 overflow-hidden font-sans antialiased selection:bg-zinc-700 selection:text-white">
+    <div className="flex h-screen flex-col overflow-hidden bg-[#08090a] text-zinc-100 font-sans antialiased selection:bg-zinc-700 selection:text-white md:flex-row">
       <Sidebar activeCount={tickets.filter(t => t.status !== 'resolved' && t.status !== 'closed').length} />
 
       {/* Main Workspace */}
-      <main className="flex-1 flex flex-col min-w-0 bg-[#0c0d0e]">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#0c0d0e]">
         {/* Top Header bar */}
-        <header className="h-14 px-6 border-b border-zinc-800/80 flex items-center justify-between bg-[#090a0c] shrink-0">
-          <div className="flex items-center gap-3">
-            <h2 className="text-sm font-semibold tracking-tight text-zinc-100">Customer Support Portal</h2>
+        <header className="flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-zinc-800/80 bg-[#090a0c] px-3 py-2 sm:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <h2 className="truncate text-xs font-semibold tracking-tight text-zinc-100 sm:text-sm">Customer Support Portal</h2>
             <div className="h-4 w-px bg-zinc-800" />
-            <div className="flex items-center gap-1.5 text-xs text-zinc-400 font-mono">
-              <Sparkles className="w-3 h-3 text-amber-400" />
-              <span>AI Assisted Intake Active</span>
+            <div className="hidden items-center gap-1.5 text-xs text-zinc-400 font-mono sm:flex">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span>Support Desk Online</span>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -147,18 +170,18 @@ export const CustomerPortal: React.FC = () => {
             </button>
             <button
               onClick={() => setIsModalOpen(true)}
-              className="px-3.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-zinc-200 text-zinc-950 text-xs font-semibold tracking-tight transition-all flex items-center gap-1.5 shadow-subtle cursor-pointer active:scale-[0.98]"
+              className="flex items-center gap-1.5 rounded-lg bg-zinc-100 px-2.5 py-2 text-xs font-semibold tracking-tight text-zinc-950 shadow-subtle transition-all hover:bg-zinc-200 active:scale-[0.98] sm:px-3.5"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Submit Inquiries</span>
+              <span>New request</span>
             </button>
           </div>
         </header>
 
         {/* Content split pane */}
-        <div className="flex-1 flex min-h-0">
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Tickets list column */}
-          <div className="w-80 border-r border-zinc-800/80 flex flex-col bg-[#090a0c]/60 shrink-0">
+          <div className="flex h-48 w-full shrink-0 flex-col border-b border-zinc-800/80 bg-[#090a0c]/60 md:h-auto md:w-80 md:border-b-0 md:border-r">
             <div className="p-3 border-b border-zinc-800/80 flex items-center justify-between text-xs text-zinc-400 font-medium bg-[#08090a]/40">
               <span className="font-mono text-[11px] text-zinc-400 uppercase tracking-wider">
                 Support Tickets ({tickets.length})
@@ -175,7 +198,7 @@ export const CustomerPortal: React.FC = () => {
                   </div>
                   <p className="font-medium text-zinc-400">No support tickets found</p>
                   <p className="text-[11px] text-zinc-500 mt-1 max-w-[200px]">
-                    Have an issue or billing question? Submit a request to trigger our AI support pipeline.
+                    Have a question or need assistance? Submit a request and our team will help you.
                   </p>
                   <button
                     onClick={() => setIsModalOpen(true)}
@@ -188,33 +211,35 @@ export const CustomerPortal: React.FC = () => {
                 tickets.map((t) => {
                   const isSelected = selectedTicket?.id === t.id
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={t.id}
                       onClick={() => loadTicketDetail(t.id)}
-                      className={`p-3.5 cursor-pointer transition-all relative ${
+                      aria-pressed={isSelected}
+                      className={`relative block w-full p-3.5 text-left transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-400 ${
                         isSelected
                           ? 'bg-zinc-800/80 border-l-2 border-zinc-200'
                           : 'hover:bg-zinc-900/60'
                       }`}
                     >
-                      <div className="flex items-center justify-between mb-1.5">
+                      <span className="flex items-center justify-between mb-1.5">
                         <span className="text-[11px] font-mono text-zinc-400 font-medium">{t.ticket_number}</span>
                         <StatusBadge status={t.status} />
-                      </div>
-                      <h4 className="text-xs font-medium text-zinc-200 line-clamp-1 mb-1 tracking-tight">
+                      </span>
+                      <span className="block text-xs font-medium text-zinc-200 line-clamp-1 mb-1 tracking-tight">
                         {t.subject}
-                      </h4>
-                      <p className="text-[11px] text-zinc-500 line-clamp-2 leading-relaxed">
+                      </span>
+                      <span className="block text-[11px] text-zinc-500 line-clamp-2 leading-relaxed">
                         {t.description}
-                      </p>
-                      <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-zinc-800/40 text-[10px] text-zinc-500 font-mono">
+                      </span>
+                      <span className="flex items-center justify-between mt-2.5 pt-2 border-t border-zinc-800/40 text-[10px] text-zinc-500 font-mono">
                         <span className="text-zinc-400">{t.category}</span>
                         <span className="flex items-center gap-1">
                           <Clock className="w-2.5 h-2.5 text-zinc-600" />
                           {new Date(t.created_at).toLocaleDateString()}
                         </span>
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                   )
                 })
               )}
@@ -222,11 +247,11 @@ export const CustomerPortal: React.FC = () => {
           </div>
 
           {/* Ticket detail & conversation column */}
-          <div className="flex-1 flex flex-col min-w-0 bg-[#0c0d0e]">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#0c0d0e]">
             {selectedTicket ? (
               <>
                 {/* Ticket Header */}
-                <div className="p-5 border-b border-zinc-800/80 flex items-start justify-between bg-[#0a0b0d] shrink-0">
+                <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-zinc-800/80 bg-[#0a0b0d] p-4 sm:p-5">
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-mono font-medium text-zinc-400 bg-zinc-900 px-2 py-0.5 rounded border border-zinc-800">
@@ -253,7 +278,7 @@ export const CustomerPortal: React.FC = () => {
 
                 {/* Agent 1 Structured Summary Banner (Visible to customer) */}
                 {selectedTicket.summary && (
-                  <div className="mx-6 mt-4 p-3.5 rounded-lg border border-zinc-800/80 bg-zinc-900/40 text-xs shadow-xs">
+                  <div className="mx-4 mt-4 rounded-lg border border-zinc-800/80 bg-zinc-900/40 p-3.5 text-xs shadow-xs sm:mx-6">
                     <div className="flex items-center gap-1.5 text-zinc-400 font-medium mb-1">
                       <Sparkles className="w-3.5 h-3.5 text-amber-400" />
                       <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400 font-semibold">
@@ -265,7 +290,7 @@ export const CustomerPortal: React.FC = () => {
                 )}
 
                 {/* Conversation Feed */}
-                <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
                   {messages.map((m) => {
                     const isMe = m.sender_type === 'customer'
                     const isAi = m.sender_type === 'ai'
@@ -336,13 +361,13 @@ export const CustomerPortal: React.FC = () => {
 
       {/* Modal: New Ticket */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="max-w-lg w-full bg-[#0f1012] border border-zinc-800/80 rounded-xl p-6 shadow-card">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-xs">
+          <div className="max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-zinc-800/80 bg-[#0f1012] p-5 shadow-card sm:p-6">
             <h3 className="text-base font-semibold tracking-tight text-zinc-100 mb-1">
               Submit Support Request
             </h3>
             <p className="text-xs text-zinc-400 mb-5 leading-relaxed">
-              Our 5-agent AI orchestrator will analyze your issue, cross-reference company knowledge policies, and provide a resolution.
+              Submit your inquiry and our support team, assisted by verified knowledge-base search, will review and respond promptly.
             </p>
 
             {error && (

@@ -1,18 +1,92 @@
+import asyncio
 import io
+import uuid
 import pytest
 import pymupdf
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from backend.app.main import app
-from backend.app.database import SessionLocal
+from backend.app.database import SessionLocal, get_db
+from backend.app.api.knowledge import upload_knowledge_document
 from backend.app.services.knowledge_service import ingest_pdf_bytes, search_knowledge_chunks
 from backend.app.agents.knowledge_agent import run_knowledge_agent
 from backend.app.agents.response_agent import run_response_agent
 from backend.app.orchestrator.graph import execute_ticket_workflow
 from backend.app.models.ticket import Ticket, TicketPriority, TicketStatus
 from backend.app.models.user import User, UserRole
+from backend.app.security.deps import get_current_user
 from backend.tests.test_tickets import create_user_and_login
 
 client = TestClient(app)
+
+def test_pdf_upload_is_bounded_before_rejecting_oversized_file(monkeypatch):
+    monkeypatch.setattr("backend.app.api.knowledge.MAX_UPLOAD_SIZE_BYTES", 4)
+
+    class OversizedFile:
+        filename = "oversized.pdf"
+        requested_read_size = None
+
+        async def read(self, size):
+            self.requested_read_size = size
+            return b"x" * size
+
+    uploaded_file = OversizedFile()
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(upload_knowledge_document(
+            file=uploaded_file,
+            title=None,
+            db=None
+        ))
+
+    assert exc_info.value.status_code == 413
+    assert uploaded_file.requested_read_size == 5
+
+def test_customers_cannot_list_or_search_knowledge_documents():
+    customer = User(
+        id=uuid.uuid4(),
+        email="customer@example.test",
+        full_name="Test Customer",
+        hashed_password="not-used",
+        role=UserRole.CUSTOMER
+    )
+    app.dependency_overrides[get_current_user] = lambda: customer
+    try:
+        headers = {"Authorization": "Bearer test-token"}
+        assert client.get("/api/v1/knowledge", headers=headers).status_code == 403
+        assert client.post(
+            "/api/v1/knowledge/search",
+            headers=headers,
+            json={"query": "return policy"}
+        ).status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+def test_upload_error_does_not_expose_exception_details(monkeypatch):
+    admin = User(
+        id=uuid.uuid4(),
+        email="admin@example.test",
+        full_name="Test Admin",
+        hashed_password="not-used",
+        role=UserRole.ADMIN
+    )
+
+    def fail_ingestion(**_kwargs):
+        raise RuntimeError("sensitive database detail")
+
+    monkeypatch.setattr("backend.app.api.knowledge.ingest_pdf_bytes", fail_ingestion)
+    app.dependency_overrides[get_current_user] = lambda: admin
+    app.dependency_overrides[get_db] = lambda: None
+    try:
+        response = client.post(
+            "/api/v1/knowledge/upload",
+            headers={"Authorization": "Bearer test-token"},
+            files={"file": ("policy.pdf", b"%PDF-1.4", "application/pdf")}
+        )
+        assert response.status_code == 500
+        assert "sensitive database detail" not in response.text
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
 
 def create_sample_policy_pdf() -> bytes:
     """Generate an in-memory sample policy PDF using PyMuPDF."""
@@ -61,7 +135,16 @@ def test_pdf_ingestion_and_vector_search():
 
 def test_knowledge_upload_api():
     admin_token, _ = create_user_and_login("admin_kb@cuort.ai", "admin")
+    customer_token, _ = create_user_and_login("customer_kb@cuort.ai", "customer")
     pdf_data = create_sample_policy_pdf()
+
+    customer_headers = {"Authorization": f"Bearer {customer_token}"}
+    assert client.get("/api/v1/knowledge", headers=customer_headers).status_code == 403
+    assert client.post(
+        "/api/v1/knowledge/search",
+        headers=customer_headers,
+        json={"query": "return policy"}
+    ).status_code == 403
 
     # Upload PDF via multipart/form-data
     res = client.post(
@@ -91,8 +174,10 @@ def test_rag_end_to_end_response_generation():
         ingest_pdf_bytes(pdf_data, "policy.pdf", "Return Guidelines", db)
 
     # Customer asks about return policy
-    cust_token, cust_user = create_user_and_login("customer_rag@cuort.ai", "customer")
+    cust_token, _ = create_user_and_login("customer_rag@cuort.ai", "customer")
+    agent_token, _ = create_user_and_login("agent_rag@cuort.ai", "support_agent")
     headers = {"Authorization": f"Bearer {cust_token}"}
+    agent_headers = {"Authorization": f"Bearer {agent_token}"}
 
     create_res = client.post("/api/v1/tickets", headers=headers, json={
         "subject": "Inquiry about return time window",
@@ -103,17 +188,16 @@ def test_rag_end_to_end_response_generation():
     ticket_id = create_res.json()["id"]
 
     # Trigger multi-agent pipeline
-    analyze_res = client.post(f"/api/v1/tickets/{ticket_id}/analyze", headers=headers)
+    analyze_res = client.post(f"/api/v1/tickets/{ticket_id}/analyze", headers=agent_headers)
     assert analyze_res.status_code == 200
 
-    # Retrieve full ticket detail
-    detail_res = client.get(f"/api/v1/tickets/{ticket_id}", headers=headers)
+    # Retrieve the support-agent draft and verify it is not auto-sent
+    detail_res = client.get(f"/api/v1/tickets/{ticket_id}", headers=agent_headers)
     assert detail_res.status_code == 200
     detail = detail_res.json()
+    assert detail["needs_human_approval"] is True
+    assert "30" in detail["suggested_reply"]
 
-    # Verify Agent 4 generated an AI reply citing the policy (either auto-sent or stored in suggested_reply)
-    messages = detail["messages"]
-    ai_messages = [m for m in messages if m["sender_type"] == "ai"]
-    reply_text = ai_messages[0]["message"] if ai_messages else detail.get("suggested_reply")
-    assert reply_text is not None
-    assert "30 days" in reply_text or "30" in reply_text
+    customer_detail = client.get(f"/api/v1/tickets/{ticket_id}", headers=headers)
+    assert customer_detail.status_code == 200
+    assert customer_detail.json()["suggested_reply"] is None

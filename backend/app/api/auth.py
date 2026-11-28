@@ -1,17 +1,24 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
 from backend.app.models.user import User, UserRole
-from backend.app.schemas.user import UserCreate, UserLogin, UserResponse, Token
+from backend.app.schemas.user import UserCreate, UserLogin, UserResponse, SessionResponse, Token
 from backend.app.security.passwords import hash_password, verify_password
 from backend.app.security.jwt import create_access_token
-from backend.app.security.deps import get_current_user
+from backend.app.security.deps import ACCESS_TOKEN_COOKIE_NAME, get_current_user
+from backend.app.security.rate_limit import LOGIN_LIMITER, REGISTER_LIMITER
+from backend.app.config import settings
 
 router = APIRouter()
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(REGISTER_LIMITER)]
+)
 def register(user_in: UserCreate, db: Session = Depends(get_db)):
     """Register a new user account."""
     existing_user = db.query(User).filter(User.email == user_in.email).first()
@@ -25,16 +32,24 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
         email=user_in.email,
         full_name=user_in.full_name,
         hashed_password=hash_password(user_in.password),
-        role=user_in.role or UserRole.CUSTOMER
+        role=UserRole.CUSTOMER
     )
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
     return new_user
 
-@router.post("/login", response_model=Token)
-def login(login_data: UserLogin, db: Session = Depends(get_db)):
-    """Authenticate credentials and generate a JWT Bearer token."""
+@router.post(
+    "/login",
+    response_model=SessionResponse,
+    dependencies=[Depends(LOGIN_LIMITER)]
+)
+def login(
+    login_data: UserLogin,
+    response: Response,
+    db: Session = Depends(get_db)
+):
+    """Authenticate a browser session using an HttpOnly cookie."""
     user = db.query(User).filter(User.email == login_data.email).first()
     if not user or not verify_password(login_data.password, user.hashed_password):
         raise HTTPException(
@@ -52,13 +67,22 @@ def login(login_data: UserLogin, db: Session = Depends(get_db)):
     token = create_access_token(
         data={"sub": str(user.id), "role": user.role.value, "email": user.email}
     )
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "user": user
-    }
+    response.set_cookie(
+        key=ACCESS_TOKEN_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=settings.APP_ENV.lower() == "production",
+        samesite="strict",
+        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        path="/api/v1",
+    )
+    return {"user": user}
 
-@router.post("/token", response_model=Token)
+@router.post(
+    "/token",
+    response_model=Token,
+    dependencies=[Depends(LOGIN_LIMITER)]
+)
 def login_for_access_token(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db)
@@ -89,6 +113,16 @@ def login_for_access_token(
         "token_type": "bearer",
         "user": user
     }
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(response: Response):
+    response.delete_cookie(
+        key=ACCESS_TOKEN_COOKIE_NAME,
+        path="/api/v1",
+        httponly=True,
+        secure=settings.APP_ENV.lower() == "production",
+        samesite="strict",
+    )
 
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_user)):

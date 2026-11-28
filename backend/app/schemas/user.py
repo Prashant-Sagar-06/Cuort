@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Optional
 from pydantic import BaseModel, EmailStr, Field, ConfigDict
 from backend.app.models.user import UserRole
 
@@ -10,7 +9,16 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str = Field(..., min_length=6, description="Password must be at least 6 characters")
-    role: Optional[UserRole] = UserRole.CUSTOMER
+
+    model_config = ConfigDict(extra="forbid")
+
+class StaffCreate(BaseModel):
+    email: EmailStr
+    full_name: str = Field(..., min_length=2, max_length=100)
+    password: str = Field(..., min_length=6, description="Password must be at least 6 characters")
+    role: UserRole = Field(default=UserRole.SUPPORT_AGENT)
+
+    model_config = ConfigDict(extra="forbid")
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -27,6 +35,9 @@ class UserResponse(UserBase):
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
+    user: UserResponse
+
+class SessionResponse(BaseModel):
     user: UserResponse
 
 class TokenPayload(BaseModel):

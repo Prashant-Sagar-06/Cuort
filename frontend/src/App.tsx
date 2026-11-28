@@ -1,13 +1,14 @@
 import React from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { AuthProvider, useAuth } from './context/AuthContext'
+import { AuthProvider } from './context/AuthContext'
+import { useAuth } from './context/useAuth'
 import { AuthPage } from './pages/AuthPage'
 import { CustomerPortal } from './pages/customer/CustomerPortal'
 import { SupportDashboard } from './pages/support/SupportDashboard'
 import { AdminDashboard } from './pages/admin/AdminDashboard'
+import { HomePage, NotFoundPage, TrustPage } from './pages/PublicPages'
 
-// Protected Route wrapper with role-based redirection
-const RoleRedirect: React.FC = () => {
+const HomeRoute: React.FC = () => {
   const { user, loading } = useAuth()
 
   if (loading) {
@@ -18,15 +19,8 @@ const RoleRedirect: React.FC = () => {
     )
   }
 
-  if (!user) {
-    return <Navigate to="/login" replace />
-  }
-
-  if (user.role === 'customer') {
-    return <Navigate to="/customer" replace />
-  }
-
-  return <Navigate to="/support" replace />
+  if (!user) return <HomePage />
+  return <Navigate to={user.role === 'customer' ? '/customer' : '/support'} replace />
 }
 
 const ProtectedRoute: React.FC<{ children: React.ReactNode; allowedRoles?: string[] }> = ({
@@ -60,7 +54,11 @@ export function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<AuthPage />} />
-          <Route path="/" element={<RoleRedirect />} />
+          <Route path="/" element={<HomeRoute />} />
+          <Route path="/privacy" element={<TrustPage page="privacy" />} />
+          <Route path="/terms" element={<TrustPage page="terms" />} />
+          <Route path="/cookies" element={<TrustPage page="cookies" />} />
+          <Route path="/contact" element={<TrustPage page="contact" />} />
 
           {/* Customer Portal */}
           <Route
@@ -92,6 +90,14 @@ export function App() {
             }
           />
           <Route
+            path="/admin/team"
+            element={
+              <ProtectedRoute allowedRoles={['admin']}>
+                <AdminDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/admin/analytics"
             element={
               <ProtectedRoute allowedRoles={['admin']}>
@@ -100,7 +106,7 @@ export function App() {
             }
           />
 
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

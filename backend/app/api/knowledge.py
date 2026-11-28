@@ -1,27 +1,38 @@
+import logging
 import uuid
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
-from backend.app.models.user import User, UserRole
-from backend.app.models.knowledge import KnowledgeDocument, KnowledgeChunk
+from backend.app.models.user import UserRole
+from backend.app.models.knowledge import KnowledgeDocument
 from backend.app.schemas.knowledge import (
     KnowledgeDocumentResponse,
     KnowledgeSearchResult,
     KnowledgeSearchRequest
 )
-from backend.app.security.deps import get_current_user, require_role
+from backend.app.security.deps import require_role
+from backend.app.security.rate_limit import KNOWLEDGE_SEARCH_LIMITER, KNOWLEDGE_UPLOAD_LIMITER
 from backend.app.services.knowledge_service import ingest_pdf_bytes, search_knowledge_chunks
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
+MAX_UPLOAD_SIZE_BYTES = 25 * 1024 * 1024
 
-@router.post("/upload", response_model=KnowledgeDocumentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/upload",
+    response_model=KnowledgeDocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        Depends(require_role([UserRole.ADMIN, UserRole.SUPPORT_AGENT])),
+        Depends(KNOWLEDGE_UPLOAD_LIMITER),
+    ]
+)
 async def upload_knowledge_document(
     file: UploadFile = File(...),
     title: str = Form(None),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_role([UserRole.ADMIN, UserRole.SUPPORT_AGENT]))
+    db: Session = Depends(get_db)
 ):
     """
     Upload a PDF policy or FAQ document.
@@ -34,15 +45,15 @@ async def upload_knowledge_document(
             detail="Only PDF documents are supported at this time"
         )
 
-    file_bytes = await file.read()
+    file_bytes = await file.read(MAX_UPLOAD_SIZE_BYTES + 1)
     if len(file_bytes) == 0:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file is empty"
         )
-    if len(file_bytes) > 25 * 1024 * 1024:  # 25 MB limit
+    if len(file_bytes) > MAX_UPLOAD_SIZE_BYTES:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail="File size exceeds maximum limit of 25MB"
         )
 
@@ -56,26 +67,33 @@ async def upload_knowledge_document(
             db=db
         )
         return document
-    except Exception as e:
+    except Exception:
+        logger.exception("Knowledge document processing failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to process and embed document: {str(e)}"
+            detail="Failed to process document. Please try again."
         )
 
-@router.get("", response_model=List[KnowledgeDocumentResponse])
+@router.get(
+    "",
+    response_model=List[KnowledgeDocumentResponse],
+    dependencies=[Depends(require_role([UserRole.ADMIN, UserRole.SUPPORT_AGENT]))]
+)
 def list_knowledge_documents(
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db)
 ):
     """List all uploaded knowledge documents and processing statuses."""
     docs = db.query(KnowledgeDocument).order_by(KnowledgeDocument.created_at.desc()).all()
     return docs
 
-@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{document_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_role([UserRole.ADMIN]))]
+)
 def delete_knowledge_document(
     document_id: uuid.UUID,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(require_role([UserRole.ADMIN]))
+    db: Session = Depends(get_db)
 ):
     """Delete a knowledge document and all its embedded vector chunks (Admin only)."""
     doc = db.query(KnowledgeDocument).filter(KnowledgeDocument.id == document_id).first()
@@ -86,11 +104,17 @@ def delete_knowledge_document(
     db.commit()
     return None
 
-@router.post("/search", response_model=List[KnowledgeSearchResult])
+@router.post(
+    "/search",
+    response_model=List[KnowledgeSearchResult],
+    dependencies=[
+        Depends(require_role([UserRole.ADMIN, UserRole.SUPPORT_AGENT])),
+        Depends(KNOWLEDGE_SEARCH_LIMITER),
+    ]
+)
 def search_knowledge_base(
     search_req: KnowledgeSearchRequest,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db)
 ):
     """Test vector similarity search over embedded knowledge chunks."""
     results = search_knowledge_chunks(

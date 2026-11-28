@@ -15,6 +15,30 @@ interface AgentRunTimelineProps {
   runs: AgentRun[]
 }
 
+interface Citation {
+  document_title?: string
+  page?: number
+  excerpt?: string
+}
+
+interface AgentRunOutput {
+  summary?: string
+  extracted_entities?: Record<string, unknown>
+  category?: string
+  priority?: string
+  sentiment?: string
+  confidence?: number
+  has_relevant_evidence?: boolean
+  total_matches?: number
+  suggested_reply?: string
+  citations?: Citation[]
+  decision?: string
+  target_team?: string
+  reason?: string
+  recommended_action?: string
+  [key: string]: unknown
+}
+
 export const AgentRunTimeline: React.FC<AgentRunTimelineProps> = ({ runs }) => {
   const [expandedIndices, setExpandedIndices] = useState<Record<number, boolean>>({
     0: true,
@@ -67,7 +91,7 @@ export const AgentRunTimeline: React.FC<AgentRunTimelineProps> = ({ runs }) => {
       case 'escalation_rules':
         return {
           title: 'Agent 5: Safety Guardrails & Routing',
-          desc: 'Determines auto-send vs human approval hold',
+          desc: 'Routes drafts for human review or urgent escalation',
           icon: <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
         }
       default:
@@ -99,7 +123,7 @@ export const AgentRunTimeline: React.FC<AgentRunTimelineProps> = ({ runs }) => {
       </div>
 
       {runs.map((run, idx) => {
-        const out = run.output_data || {}
+        const out: AgentRunOutput = (run.output_data as AgentRunOutput) || {}
         const meta = getAgentMeta(run.agent_name)
         const isExpanded = !!expandedIndices[idx]
 
@@ -230,7 +254,7 @@ export const AgentRunTimeline: React.FC<AgentRunTimelineProps> = ({ runs }) => {
                     {out.citations && out.citations.length > 0 && (
                       <div className="text-[10px] text-zinc-400 font-mono pt-1">
                         <span className="text-zinc-500 font-medium">Knowledge Citations: </span>
-                        {out.citations.map((c: any) => c.document_title).join(', ')}
+                        {out.citations.map((c: Citation) => c.document_title || 'Document').join(', ')}
                       </div>
                     )}
                   </div>

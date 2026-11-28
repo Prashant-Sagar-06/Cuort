@@ -1,21 +1,13 @@
 import axios from 'axios'
 
-export const API_BASE_URL = 'http://localhost:8000/api/v1'
+export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api/v1'
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
-})
-
-// Attach Bearer token to every request if available
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('cuort_token')
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`
-  }
-  return config
 })
 
 // Types
@@ -72,8 +64,8 @@ export interface Ticket {
 export interface AgentRun {
   id: string
   agent_name: string
-  input_data?: any
-  output_data?: any
+  input_data?: Record<string, unknown> | null
+  output_data?: Record<string, unknown> | null
   status: string
   execution_time_ms: number
   created_at: string
@@ -103,7 +95,7 @@ export interface KnowledgeSearchResult {
   document_title: string
   content: string
   similarity_score: number
-  metadata_json?: any
+  metadata_json?: Record<string, unknown> | null
 }
 
 export interface AdminAnalytics {

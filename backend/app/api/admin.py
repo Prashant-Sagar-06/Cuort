@@ -1,5 +1,5 @@
-from typing import Dict, Any
-from fastapi import APIRouter, Depends
+from typing import Dict, Any, List, Optional
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
@@ -8,9 +8,60 @@ from backend.app.models.user import User, UserRole
 from backend.app.models.ticket import Ticket, TicketStatus, TicketPriority
 from backend.app.models.agent_run import AgentRun
 from backend.app.models.knowledge import KnowledgeDocument
+from backend.app.schemas.user import UserResponse, StaffCreate
+from backend.app.security.passwords import hash_password
 from backend.app.security.deps import require_role
 
 router = APIRouter()
+
+@router.get("/users", response_model=List[UserResponse])
+def get_users(
+    role: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.ADMIN]))
+):
+    """
+    List registered users. Supports optional filtering by role.
+    Only accessible by administrators.
+    """
+    query = db.query(User).order_by(User.created_at.desc())
+    if role:
+        query = query.filter(User.role == role)
+    return query.all()
+
+@router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def create_staff_user(
+    staff_in: StaffCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_role([UserRole.ADMIN]))
+):
+    """
+    Allows business owners/admins to onboard support agents and co-admins.
+    """
+    if staff_in.role not in [UserRole.SUPPORT_AGENT, UserRole.ADMIN]:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Staff role must be either 'support_agent' or 'admin'"
+        )
+
+    existing_user = db.query(User).filter(User.email == staff_in.email).first()
+    if existing_user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A user with this email address already exists"
+        )
+
+    new_staff = User(
+        email=staff_in.email,
+        full_name=staff_in.full_name,
+        hashed_password=hash_password(staff_in.password),
+        role=staff_in.role,
+        is_active=True
+    )
+    db.add(new_staff)
+    db.commit()
+    db.refresh(new_staff)
+    return new_staff
 
 @router.get("/analytics")
 def get_admin_analytics(

@@ -1,5 +1,5 @@
 import uuid
-from typing import Dict, Any, List
+from typing import Dict, Any
 from sqlalchemy.orm import Session
 from langgraph.graph import StateGraph, START, END
 
@@ -114,7 +114,8 @@ def response_generator_node(state: TicketWorkflowState) -> Dict[str, Any]:
     if not passages:
         return {
             "suggested_reply": None,
-            "response_confidence": 0.0
+            "response_confidence": 0.0,
+            "is_fully_grounded": False
         }
 
     agent_res = run_response_agent(
@@ -145,6 +146,7 @@ def response_generator_node(state: TicketWorkflowState) -> Dict[str, Any]:
     return {
         "suggested_reply": suggested_reply,
         "response_confidence": resp_confidence,
+        "is_fully_grounded": data.get("is_fully_grounded") is True,
         "agent_logs": logs
     }
 
@@ -162,6 +164,7 @@ def escalation_manager_node(state: TicketWorkflowState) -> Dict[str, Any]:
     has_evidence = len(passages) > 0
     suggested_reply = state.get("suggested_reply")
     confidence = state.get("response_confidence", 0.0)
+    classification_confidence = state.get("confidence", 0.0)
     entities = state.get("extracted_entities", {})
 
     agent_res = run_escalation_agent(
@@ -173,7 +176,10 @@ def escalation_manager_node(state: TicketWorkflowState) -> Dict[str, Any]:
         has_relevant_evidence=has_evidence,
         response_confidence=confidence,
         suggested_reply=suggested_reply,
-        entities=entities
+        entities=entities,
+        is_fully_grounded=state.get("is_fully_grounded", False) is True,
+        classification_confidence=classification_confidence,
+        customer_message=f"{state.get('subject', '')}\n{state.get('description', '')}"
     )
     data = agent_res.get("data", {})
 
@@ -279,40 +285,7 @@ def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflow
     suggested_reply = final_state.get("suggested_reply")
 
     # Routing actions based on Agent 5 decision
-    if decision == "auto_send" and final_state.get("is_safe_to_send") and suggested_reply:
-        ticket.status = TicketStatus.WAITING_CUSTOMER
-        ticket.needs_human_approval = False
-        ticket.suggested_reply = None
-        # Post the verified AI answer to the ticket conversation
-        ai_reply = TicketMessage(
-            ticket_id=ticket.id,
-            sender_id=None,
-            sender_type=MessageSenderType.AI,
-            message=suggested_reply,
-            is_internal_note=False
-        )
-        db.add(ai_reply)
-
-    elif decision == "human_review":
-        ticket.status = TicketStatus.IN_PROGRESS
-        ticket.needs_human_approval = True
-        ticket.suggested_reply = suggested_reply
-        # Add internal guidance note for the support agent
-        guidance = (
-            f"📋 Agent 5 Handoff [{final_state.get('target_team')}]:\n"
-            f"Reason: {final_state.get('escalation_reason')}\n"
-            f"Recommended Action: {final_state.get('recommended_action')}"
-        )
-        note = TicketMessage(
-            ticket_id=ticket.id,
-            sender_id=None,
-            sender_type=MessageSenderType.SYSTEM,
-            message=guidance,
-            is_internal_note=True
-        )
-        db.add(note)
-
-    elif decision == "urgent_escalation":
+    if decision == "urgent_escalation":
         ticket.status = TicketStatus.ESCALATED
         ticket.needs_human_approval = True
         ticket.suggested_reply = suggested_reply
@@ -327,6 +300,26 @@ def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflow
             sender_id=None,
             sender_type=MessageSenderType.SYSTEM,
             message=alert,
+            is_internal_note=True
+        )
+        db.add(note)
+    else:
+        final_state["decision"] = "human_review"
+        final_state["is_safe_to_send"] = False
+        ticket.status = TicketStatus.IN_PROGRESS
+        ticket.needs_human_approval = True
+        ticket.suggested_reply = suggested_reply
+        # Add internal guidance note for the support agent
+        guidance = (
+            f"📋 Agent 5 Handoff [{final_state.get('target_team')}]:\n"
+            f"Reason: {final_state.get('escalation_reason')}\n"
+            f"Recommended Action: {final_state.get('recommended_action')}"
+        )
+        note = TicketMessage(
+            ticket_id=ticket.id,
+            sender_id=None,
+            sender_type=MessageSenderType.SYSTEM,
+            message=guidance,
             is_internal_note=True
         )
         db.add(note)

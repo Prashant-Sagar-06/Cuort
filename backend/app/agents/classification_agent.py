@@ -1,4 +1,5 @@
 import json
+import math
 import time
 from typing import Dict, Any
 from langchain_groq import ChatGroq
@@ -92,6 +93,20 @@ def run_classification_agent(cleaned_complaint: str, summary: str, entities: Dic
         if priority not in ["low", "medium", "high", "critical"]:
             priority = "medium"
 
+        confidence = result.get("confidence")
+        if (
+            isinstance(confidence, bool)
+            or not isinstance(confidence, (int, float))
+            or not math.isfinite(confidence)
+            or not 0 <= confidence <= 1
+        ):
+            raise ValueError("The classification model returned an invalid confidence score")
+
+        is_critical = result.get("is_critical")
+        is_sensitive = result.get("is_sensitive")
+        if not isinstance(is_critical, bool) or not isinstance(is_sensitive, bool):
+            raise ValueError("The classification model returned invalid safety flags")
+
         return {
             "status": "success",
             "execution_time_ms": execution_time_ms,
@@ -99,9 +114,9 @@ def run_classification_agent(cleaned_complaint: str, summary: str, entities: Dic
                 "category": result.get("category", "General Inquiry"),
                 "priority": priority,
                 "sentiment": result.get("sentiment", "Neutral"),
-                "confidence": float(result.get("confidence", 0.85)),
-                "is_critical": bool(result.get("is_critical", priority == "critical")),
-                "is_sensitive": bool(result.get("is_sensitive", False)),
+                "confidence": float(confidence),
+                "is_critical": is_critical or priority == "critical",
+                "is_sensitive": is_sensitive,
                 "reason": result.get("reason", "Standard classification")
             }
         }

@@ -34,10 +34,12 @@ def test_classification_agent_unit():
 def test_ticket_timeline_and_agent_run_persistence():
     # Login as customer
     cust_token, _ = create_user_and_login("agent_test_cust@cuort.ai", "customer")
-    headers = {"Authorization": f"Bearer {cust_token}"}
+    customer_headers = {"Authorization": f"Bearer {cust_token}"}
+    agent_token, _ = create_user_and_login("agent_test_support@cuort.ai", "support_agent")
+    agent_headers = {"Authorization": f"Bearer {agent_token}"}
 
     # Create ticket
-    create_res = client.post("/api/v1/tickets", headers=headers, json={
+    create_res = client.post("/api/v1/tickets", headers=customer_headers, json={
         "subject": "Charged twice for subscription",
         "description": "I noticed two charges of $49 on my credit card statement for Order #SUB-999. Please refund the duplicate.",
         "category": "Billing"
@@ -46,14 +48,14 @@ def test_ticket_timeline_and_agent_run_persistence():
     ticket_id = create_res.json()["id"]
 
     # Trigger synchronous analysis
-    analyze_res = client.post(f"/api/v1/tickets/{ticket_id}/analyze", headers=headers)
+    analyze_res = client.post(f"/api/v1/tickets/{ticket_id}/analyze", headers=agent_headers)
     assert analyze_res.status_code == 200
     ticket_data = analyze_res.json()
     assert ticket_data["summary"] is not None
     assert ticket_data["sentiment"] is not None
 
     # Fetch timeline
-    timeline_res = client.get(f"/api/v1/tickets/{ticket_id}/timeline", headers=headers)
+    timeline_res = client.get(f"/api/v1/tickets/{ticket_id}/timeline", headers=agent_headers)
     assert timeline_res.status_code == 200
     timeline = timeline_res.json()
     assert len(timeline["agent_runs"]) >= 2

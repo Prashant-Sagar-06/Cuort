@@ -1,18 +1,83 @@
-import pytest
+import uuid
+from types import SimpleNamespace
 from fastapi.testclient import TestClient
 from backend.app.main import app
+from backend.app.database import SessionLocal, get_db
+from backend.app.models.user import User, UserRole
+from backend.app.security.deps import get_current_user
+from backend.app.security.passwords import hash_password
+from backend.app.api.tickets import build_ticket_response
 
 client = TestClient(app)
 
+def test_customer_ticket_response_hides_internal_fields():
+    ticket = SimpleNamespace(
+        id=uuid.uuid4(),
+        ticket_number="TCK-123456",
+        customer_id=uuid.uuid4(),
+        customer=None,
+        assigned_agent_id=None,
+        assigned_agent=None,
+        subject="Test ticket",
+        description="Ticket description",
+        category="General",
+        priority="medium",
+        status="open",
+        sentiment=None,
+        summary="Internal summary",
+        suggested_reply="Unapproved draft",
+        escalation_reason="Internal escalation details",
+        target_team="Billing",
+        needs_human_approval=True,
+        created_at=None,
+        updated_at=None,
+    )
+
+    response = build_ticket_response(ticket, include_internal=False)
+
+    assert response["suggested_reply"] is None
+    assert response["escalation_reason"] is None
+    assert response["target_team"] is None
+
+def test_customer_cannot_read_agent_timeline_or_trigger_analysis():
+    customer = User(
+        id=uuid.uuid4(),
+        email="customer@example.test",
+        full_name="Test Customer",
+        hashed_password="not-used",
+        role=UserRole.CUSTOMER,
+    )
+    app.dependency_overrides[get_current_user] = lambda: customer
+    app.dependency_overrides[get_db] = lambda: None
+    headers = {"Authorization": "Bearer test-token"}
+    ticket_id = uuid.uuid4()
+
+    try:
+        assert client.get(
+            f"/api/v1/tickets/{ticket_id}/timeline",
+            headers=headers,
+        ).status_code == 403
+        assert client.post(
+            f"/api/v1/tickets/{ticket_id}/analyze",
+            headers=headers,
+        ).status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_db, None)
+
 def create_user_and_login(email: str, role: str):
-    client.post("/api/v1/auth/register", json={
-        "email": email,
-        "password": "Password123!",
-        "full_name": f"User {role}",
-        "role": role
-    })
-    res = client.post("/api/v1/auth/login", json={
-        "email": email,
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.email == email).first()
+        if not user:
+            db.add(User(
+                email=email,
+                full_name=f"User {role}",
+                hashed_password=hash_password("Password123!"),
+                role=UserRole(role)
+            ))
+            db.commit()
+    res = client.post("/api/v1/auth/token", data={
+        "username": email,
         "password": "Password123!"
     })
     assert res.status_code == 200
@@ -20,9 +85,9 @@ def create_user_and_login(email: str, role: str):
 
 def test_ticket_lifecycle_and_rbac():
     # 1. Setup Customer and Agent
-    cust_token, cust_user = create_user_and_login("customer1@cuort.ai", "customer")
+    cust_token, _ = create_user_and_login("customer1@cuort.ai", "customer")
     agent_token, agent_user = create_user_and_login("agent1@cuort.ai", "support_agent")
-    cust2_token, cust2_user = create_user_and_login("customer2@cuort.ai", "customer")
+    cust2_token, _ = create_user_and_login("customer2@cuort.ai", "customer")
 
     cust_headers = {"Authorization": f"Bearer {cust_token}"}
     agent_headers = {"Authorization": f"Bearer {agent_token}"}

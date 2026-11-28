@@ -29,6 +29,12 @@ from backend.app.schemas.ticket import (
     TicketEscalateRequest
 )
 from backend.app.security.deps import get_current_user, require_role
+from backend.app.security.rate_limit import (
+    TICKET_ANALYZE_LIMITER,
+    TICKET_CREATE_LIMITER,
+    TICKET_ESCALATE_LIMITER,
+    TICKET_MESSAGE_LIMITER,
+)
 from backend.app.orchestrator.graph import execute_ticket_workflow
 
 router = APIRouter()
@@ -45,7 +51,7 @@ def generate_ticket_number() -> str:
     """Generate a clean, professional ticket identifier like TCK-A1B2C3."""
     return f"TCK-{secrets.token_hex(3).upper()}"
 
-def build_ticket_response(ticket: Ticket) -> dict:
+def build_ticket_response(ticket: Ticket, include_internal: bool = True) -> dict:
     """Helper to convert Ticket ORM to dict with relationship names."""
     return {
         "id": ticket.id,
@@ -62,9 +68,9 @@ def build_ticket_response(ticket: Ticket) -> dict:
         "status": ticket.status,
         "sentiment": ticket.sentiment,
         "summary": ticket.summary,
-        "suggested_reply": ticket.suggested_reply,
-        "escalation_reason": ticket.escalation_reason,
-        "target_team": ticket.target_team,
+        "suggested_reply": ticket.suggested_reply if include_internal else None,
+        "escalation_reason": ticket.escalation_reason if include_internal else None,
+        "target_team": ticket.target_team if include_internal else None,
         "needs_human_approval": ticket.needs_human_approval,
         "created_at": ticket.created_at,
         "updated_at": ticket.updated_at,
@@ -91,7 +97,12 @@ def build_message_response(msg: TicketMessage) -> dict:
         "created_at": msg.created_at,
     }
 
-@router.post("", response_model=TicketResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=TicketResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(TICKET_CREATE_LIMITER)]
+)
 def create_ticket(
     ticket_in: TicketCreate,
     background_tasks: BackgroundTasks,
@@ -134,7 +145,10 @@ def create_ticket(
     # Launch LangGraph AI Agents asynchronously
     background_tasks.add_task(run_workflow_background, ticket.id)
 
-    return build_ticket_response(ticket)
+    return build_ticket_response(
+        ticket,
+        include_internal=current_user.role != UserRole.CUSTOMER
+    )
 
 @router.get("", response_model=List[TicketResponse])
 def list_tickets(
@@ -172,7 +186,10 @@ def list_tickets(
         )
 
     tickets = query.order_by(Ticket.created_at.desc()).all()
-    return [build_ticket_response(t) for t in tickets]
+    return [
+        build_ticket_response(t, include_internal=current_user.role != UserRole.CUSTOMER)
+        for t in tickets
+    ]
 
 @router.get("/{ticket_id}", response_model=TicketDetailResponse)
 def get_ticket_detail(
@@ -199,11 +216,18 @@ def get_ticket_detail(
     if current_user.role == UserRole.CUSTOMER:
         messages = [m for m in messages if not m.is_internal_note]
 
-    ticket_data = build_ticket_response(ticket)
+    ticket_data = build_ticket_response(
+        ticket,
+        include_internal=current_user.role != UserRole.CUSTOMER
+    )
     ticket_data["messages"] = [build_message_response(m) for m in messages]
     return ticket_data
 
-@router.post("/{ticket_id}/messages", response_model=TicketMessageResponse)
+@router.post(
+    "/{ticket_id}/messages",
+    response_model=TicketMessageResponse,
+    dependencies=[Depends(TICKET_MESSAGE_LIMITER)]
+)
 def add_ticket_message(
     ticket_id: uuid.UUID,
     message_in: TicketMessageCreate,
@@ -270,7 +294,10 @@ def update_ticket_status(
     ticket.status = status_in.status
     db.commit()
     db.refresh(ticket)
-    return build_ticket_response(ticket)
+    return build_ticket_response(
+        ticket,
+        include_internal=current_user.role != UserRole.CUSTOMER
+    )
 
 @router.post("/{ticket_id}/assign", response_model=TicketResponse)
 def assign_ticket_agent(
@@ -304,7 +331,10 @@ def assign_ticket_agent(
     db.commit()
     db.refresh(ticket)
 
-    return build_ticket_response(ticket)
+    return build_ticket_response(
+        ticket,
+        include_internal=current_user.role != UserRole.CUSTOMER
+    )
 
 @router.post("/{ticket_id}/approve", response_model=TicketResponse)
 def approve_suggested_response(
@@ -347,9 +377,16 @@ def approve_suggested_response(
 
     db.commit()
     db.refresh(ticket)
-    return build_ticket_response(ticket)
+    return build_ticket_response(
+        ticket,
+        include_internal=current_user.role != UserRole.CUSTOMER
+    )
 
-@router.post("/{ticket_id}/escalate", response_model=TicketResponse)
+@router.post(
+    "/{ticket_id}/escalate",
+    response_model=TicketResponse,
+    dependencies=[Depends(TICKET_ESCALATE_LIMITER)]
+)
 def escalate_ticket(
     ticket_id: uuid.UUID,
     escalate_in: TicketEscalateRequest,
@@ -385,13 +422,19 @@ def escalate_ticket(
 
     db.commit()
     db.refresh(ticket)
-    return build_ticket_response(ticket)
+    return build_ticket_response(
+        ticket,
+        include_internal=current_user.role != UserRole.CUSTOMER
+    )
 
-@router.get("/{ticket_id}/timeline", response_model=TicketTimelineResponse)
+@router.get(
+    "/{ticket_id}/timeline",
+    response_model=TicketTimelineResponse,
+    dependencies=[Depends(require_role([UserRole.SUPPORT_AGENT, UserRole.ADMIN]))]
+)
 def get_ticket_timeline(
     ticket_id: uuid.UUID,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db)
 ):
     """
     Get full activity timeline for a ticket, including all multi-agent runs,
@@ -401,14 +444,9 @@ def get_ticket_timeline(
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
 
-    if current_user.role == UserRole.CUSTOMER and ticket.customer_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-
     runs = db.query(AgentRun).filter(AgentRun.ticket_id == ticket_id).order_by(AgentRun.created_at.asc()).all()
 
     msgs = ticket.messages
-    if current_user.role == UserRole.CUSTOMER:
-        msgs = [m for m in msgs if not m.is_internal_note]
 
     return {
         "ticket_id": ticket.id,
@@ -428,11 +466,17 @@ def get_ticket_timeline(
         "messages": [build_message_response(m) for m in msgs]
     }
 
-@router.post("/{ticket_id}/analyze", response_model=TicketResponse)
+@router.post(
+    "/{ticket_id}/analyze",
+    response_model=TicketResponse,
+    dependencies=[
+        Depends(require_role([UserRole.SUPPORT_AGENT, UserRole.ADMIN])),
+        Depends(TICKET_ANALYZE_LIMITER),
+    ]
+)
 def trigger_ticket_analysis(
     ticket_id: uuid.UUID,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    db: Session = Depends(get_db)
 ):
     """
     Manually triggers the LangGraph Multi-Agent pipeline synchronously on a ticket
@@ -441,9 +485,6 @@ def trigger_ticket_analysis(
     ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
     if not ticket:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
-
-    if current_user.role == UserRole.CUSTOMER and ticket.customer_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     execute_ticket_workflow(ticket_id, db)
     db.refresh(ticket)

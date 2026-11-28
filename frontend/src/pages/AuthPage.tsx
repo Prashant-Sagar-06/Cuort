@@ -1,18 +1,17 @@
 import React, { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { Cpu, ArrowRight, ShieldCheck, UserCheck, Headset, AlertCircle } from 'lucide-react'
-import { useAuth } from '../context/AuthContext'
-import type { UserRole } from '../services/api'
+import { useNavigate, Link } from 'react-router-dom'
+import { isAxiosError } from 'axios'
+import { ArrowRight, AlertCircle } from 'lucide-react'
+import { useAuth } from '../context/useAuth'
 
 export const AuthPage: React.FC = () => {
-  const { login, register, quickDemoLogin } = useAuth()
+  const { login, register } = useAuth()
   const navigate = useNavigate()
 
   const [mode, setMode] = useState<'signin' | 'register'>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
-  const [role, setRole] = useState<UserRole>('customer')
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
@@ -25,24 +24,12 @@ export const AuthPage: React.FC = () => {
       if (mode === 'signin') {
         await login(email, password)
       } else {
-        await register(email, password, fullName, role)
+        await register(email, password, fullName)
       }
       navigate('/')
-    } catch (err: any) {
-      setError(err?.response?.data?.detail || 'Authentication failed. Please verify your credentials.')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleDemo = async (demoRole: UserRole) => {
-    setError(null)
-    setLoading(true)
-    try {
-      await quickDemoLogin(demoRole)
-      navigate('/')
-    } catch {
-      setError('Failed to initiate demo session.')
+    } catch (err: unknown) {
+      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined
+      setError(detail || 'Authentication failed. Please verify your credentials.')
     } finally {
       setLoading(false)
     }
@@ -55,15 +42,13 @@ export const AuthPage: React.FC = () => {
 
       <div className="max-w-[440px] w-full relative z-10">
         {/* Brand header */}
-        <div className="flex flex-col items-center text-center mb-8">
-          <div className="w-11 h-11 rounded-xl bg-zinc-900 border border-zinc-700/80 flex items-center justify-center text-zinc-100 shadow-card mb-3.5">
-            <Cpu className="w-5 h-5 text-zinc-200" />
-          </div>
+        <Link to="/" className="flex flex-col items-center text-center mb-8 group hover:opacity-90 transition-opacity">
+          <img src="/cuort.png" alt="Cuort" className="w-11 h-11 object-contain mb-3.5" />
           <h1 className="text-xl font-semibold tracking-tight text-zinc-100">Cuort Platform</h1>
           <p className="text-xs text-zinc-400 mt-1">
-            Enterprise Autonomous Support & Multi-Agent Orchestration
+            AI-Powered Customer Support & Knowledge Workspace
           </p>
-        </div>
+        </Link>
 
         {/* Main Card */}
         <div className="bg-[#0f1012] border border-zinc-800/80 rounded-xl p-6 shadow-card">
@@ -141,21 +126,6 @@ export const AuthPage: React.FC = () => {
               />
             </div>
 
-            {mode === 'register' && (
-              <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">Account Role</label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as UserRole)}
-                  className="w-full px-3 py-2 rounded-lg bg-zinc-900/80 border border-zinc-800 text-xs text-zinc-100 focus:outline-none focus:border-zinc-500 transition-all font-sans"
-                >
-                  <option value="customer">Customer (Ticket Submission & Tracking)</option>
-                  <option value="support_agent">Support Agent (Review, Edit & Approve AI Replies)</option>
-                  <option value="admin">Administrator (Knowledge Base, RAG Sandbox & Analytics)</option>
-                </select>
-              </div>
-            )}
-
             <button
               type="submit"
               disabled={loading}
@@ -166,48 +136,17 @@ export const AuthPage: React.FC = () => {
             </button>
           </form>
 
-          {/* Quick 1-Click Evaluation Personas */}
-          <div className="mt-6 pt-5 border-t border-zinc-800/80">
-            <span className="block text-[10px] font-semibold text-zinc-400 mb-2.5 text-center uppercase tracking-wider font-mono">
-              1-Click Persona Quickstart
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() => handleDemo('customer')}
-                className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-900/40 hover:bg-zinc-800/60 hover:border-zinc-700 transition-all text-left flex flex-col items-center text-center group cursor-pointer"
-              >
-                <UserCheck className="w-4 h-4 text-zinc-400 group-hover:text-zinc-200 mb-1.5 transition-colors" />
-                <span className="text-[11px] font-semibold text-zinc-200 tracking-tight">Customer</span>
-                <span className="text-[9px] text-zinc-500 font-mono mt-0.5">Submit & Track</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleDemo('support_agent')}
-                className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-900/40 hover:bg-zinc-800/60 hover:border-zinc-700 transition-all text-left flex flex-col items-center text-center group cursor-pointer"
-              >
-                <Headset className="w-4 h-4 text-blue-400 group-hover:text-blue-300 mb-1.5 transition-colors" />
-                <span className="text-[11px] font-semibold text-zinc-200 tracking-tight">Agent</span>
-                <span className="text-[9px] text-zinc-500 font-mono mt-0.5">Triage & Copilot</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleDemo('admin')}
-                className="p-2.5 rounded-lg border border-zinc-800 bg-zinc-900/40 hover:bg-zinc-800/60 hover:border-zinc-700 transition-all text-left flex flex-col items-center text-center group cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4 text-amber-400 group-hover:text-amber-300 mb-1.5 transition-colors" />
-                <span className="text-[11px] font-semibold text-zinc-200 tracking-tight">Admin</span>
-                <span className="text-[9px] text-zinc-500 font-mono mt-0.5">pgvector & Stats</span>
-              </button>
-            </div>
-          </div>
         </div>
 
-        {/* Footer info */}
-        <div className="text-center mt-6 text-[11px] text-zinc-500 font-mono tracking-tight">
-          Cuort Autonomous AI Helpdesk • LangGraph 5-Agent Orchestration
+        {/* Footer legal links */}
+        <div className="flex items-center justify-center gap-4 mt-6 text-xs text-zinc-500 font-sans">
+          <Link to="/privacy" className="hover:text-zinc-300 transition-colors">
+            Privacy Policy
+          </Link>
+          <span className="text-zinc-700">•</span>
+          <Link to="/terms" className="hover:text-zinc-300 transition-colors">
+            Terms &amp; Conditions
+          </Link>
         </div>
       </div>
     </div>

@@ -91,14 +91,10 @@ flowchart TD
     G -->|No| H
     G -->|Yes| I[Agent 4: Generate reply]
     I --> J[Agent 5: Safety and confidence checks]
-    J --> K{Safe to auto-send?}
-    K -->|Yes| L[Send AI response]
-    K -->|No| H
-    L --> M[Update ticket and await customer]
-    H --> N[Support agent reviews ticket]
-    N --> O[Human sends response]
-    M --> P[Ticket resolution or reopening]
-    O --> P
+    J --> K[Support agent reviews and sends response]
+    H --> K
+    K --> L[Update ticket and await customer]
+    L --> M[Ticket resolution or reopening]
 ```
 
 ### Flow Explanation
@@ -112,11 +108,10 @@ flowchart TD
 7. Otherwise, Agent 3 searches the knowledge base using Retrieval-Augmented Generation (RAG).
 8. If relevant evidence is not found, the ticket is escalated.
 9. If evidence is found, Agent 4 generates a grounded response.
-10. Agent 5 checks safety, confidence, and auto-send eligibility.
-11. Safe, low-risk cases may receive an automatic reply according to configured policies.
-12. Other cases are assigned to a human support agent for review.
-13. The system stores the response, agent activity, and ticket status.
-14. The customer can reply, confirm resolution, or reopen an unresolved ticket.
+10. Agent 5 checks safety, confidence, and supporting evidence.
+11. Every AI-generated response remains a draft until a support agent reviews and approves it.
+12. The system stores the response draft, agent activity, and ticket status.
+13. The customer can reply, confirm resolution, or reopen an unresolved ticket after a human response.
 
 ## Use Cases
 
@@ -194,7 +189,8 @@ Use the `/api/v1` prefix.
 | GET | `/tickets` | List tickets allowed for the current user |
 | GET | `/tickets/{ticket_id}` | Get ticket details |
 | POST | `/tickets/{ticket_id}/messages` | Add a conversation message |
-| GET | `/tickets/{ticket_id}/timeline` | View ticket and agent activity |
+| GET | `/tickets/{ticket_id}/timeline` | View ticket and agent activity (support agents/admins only) |
+| POST | `/tickets/{ticket_id}/analyze` | Manually run ticket analysis (support agents/admins only) |
 | POST | `/knowledge/upload` | Upload a knowledge document |
 | GET | `/knowledge` | List knowledge documents |
 | POST | `/tickets/{ticket_id}/assign` | Assign a human support agent |
@@ -250,24 +246,62 @@ cuort/
 
 ## Environment Configuration
 
-Create a local `.env` file in the backend directory. Never commit it to Git.
+Create a root-level `.env` file from `.env.example`. The database URL must use the same credentials as the PostgreSQL service. Set a unique PostgreSQL password and a randomly generated JWT secret of at least 32 characters before starting the backend. The JWT secret and database URL are required; the backend will not start with the insecure defaults previously used by the project. Never commit `.env` or put server secrets in frontend variables.
 
 ```env
 APP_NAME=Cuort
 APP_ENV=development
+CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173","https://localhost"]
+REDIS_URL=redis://localhost:6379/0
+DOMAIN=localhost
+VITE_API_BASE_URL=/api/v1
 
-GROQ_API_KEY=replace_with_your_groq_api_key
+GROQ_API_KEY=
 GROQ_MODEL=replace_with_a_current_supported_model
 
-DATABASE_URL=postgresql+psycopg://cuort:change_me@localhost:5432/cuort
+POSTGRES_USER=cuort
+POSTGRES_PASSWORD=replace_with_a_unique_password
+POSTGRES_DB=cuort_db
+DATABASE_URL=postgresql+psycopg://cuort:replace_with_a_unique_password@localhost:5432/cuort_db
 
-JWT_SECRET_KEY=replace_with_a_long_random_secret
+JWT_SECRET_KEY=replace_with_a_random_secret_of_at_least_32_characters
 JWT_ALGORITHM=HS256
 
 EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
 ```
 
+Public registration creates customer accounts only. Support-agent and administrator accounts must be provisioned by a trusted operator.
+
 Commit only `.env.example` with placeholder values. Keep the real API key on the backend and never expose it to the React frontend.
+The browser uses an HttpOnly, SameSite=Strict cookie; the frontend does not persist JWTs in local storage. The standalone `/auth/token` route remains for non-browser Bearer clients. Development rate limits use process memory; production rate limits use Redis.
+
+## Running and Deploying
+
+The Compose stack includes PostgreSQL/pgvector, Redis, the FastAPI API, the built frontend, and Caddy for HTTPS:
+
+```powershell
+Copy-Item .env.example .env
+# Set POSTGRES_PASSWORD and JWT_SECRET_KEY in .env before starting.
+docker compose up --build -d
+```
+
+For a public deployment, set `DOMAIN` to a DNS name pointing to the host and allow inbound TCP ports 80/443 (and UDP 443 for HTTP/3). Caddy obtains and renews certificates automatically. Compose serves the frontend and API on the same origin; it derives the production CORS origin from `DOMAIN` and uses `Secure` session cookies. The default `localhost` domain is only for local testing and uses Caddy's local certificate authority.
+
+Use a URL-safe database password when the Compose stack constructs the internal database URL. `DATABASE_URL` in `.env` is used when running the API directly on the host; Compose overrides it to address the `db` service.
+
+Create the first administrator from a trusted shell after the stack is healthy. The command prompts for the password without placing it in shell history:
+
+```powershell
+docker compose exec api python -m backend.app.cli provision-user --role admin --email admin@example.com --full-name "Cuort Admin"
+```
+
+Use `--role support_agent` to provision support accounts. There is intentionally no public endpoint for creating privileged users.
+
+Rate limits are per client IP and stricter on authentication, account creation, ticket creation, PDF upload, and manual ticket analysis. In production, Redis is required; the API fails closed with `503` if rate-limit storage is unavailable. Cookie-authenticated write requests also require an allowed `Origin`.
+
+The privacy and terms pages remain drafts. The operator supplied a 30-day retention target, but the covered data and automatic deletion behavior are not defined; do not treat that target as a published or enforced policy. The legal entity, jurisdiction, privacy contact, and provider processing terms also remain unconfirmed.
+
+Only `VITE_`-prefixed variables are exposed to the frontend bundle; never use that prefix for secrets. For the single-origin Compose deployment, leave `VITE_API_BASE_URL=/api/v1`.
 
 ## One-Month Development Plan
 

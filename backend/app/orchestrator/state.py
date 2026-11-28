@@ -16,6 +16,7 @@ class TicketWorkflowState(TypedDict, total=False):
     sentiment: Optional[str]
     priority: Optional[str]
     confidence: Optional[float]
+    is_fully_grounded: Optional[bool]
     is_critical: Optional[bool]
     is_sensitive: Optional[bool]
 

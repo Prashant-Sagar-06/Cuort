@@ -1,22 +1,34 @@
 import React, { useState, useEffect } from 'react'
+import { isAxiosError } from 'axios'
+import { useLocation } from 'react-router-dom'
 import { api } from '../../services/api'
-import type { KnowledgeDocument, KnowledgeSearchResult, AdminAnalytics } from '../../services/api'
+import type { KnowledgeDocument, KnowledgeSearchResult, AdminAnalytics, User } from '../../services/api'
 import { Sidebar } from '../../components/Sidebar'
-import { 
-  Upload, 
-  Trash2, 
-  Search, 
-  BarChart3, 
+import {
+  Upload,
+  Trash2,
+  Search,
+  BarChart3,
   RefreshCw,
   FileText,
   Database,
   CheckCircle2,
   AlertCircle,
-  Layers
+  Layers,
+  Users,
+  UserPlus,
+  Shield,
+  Headphones,
+  User as UserIcon
 } from 'lucide-react'
 
 export const AdminDashboard: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'knowledge' | 'analytics'>('knowledge')
+  const location = useLocation()
+  const [activeTab, setActiveTab] = useState<'knowledge' | 'analytics' | 'team'>(() => {
+    if (location.pathname.includes('/analytics')) return 'analytics'
+    if (location.pathname.includes('/team')) return 'team'
+    return 'knowledge'
+  })
 
   // Knowledge base state
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([])
@@ -35,6 +47,17 @@ export const AdminDashboard: React.FC = () => {
   // Analytics state
   const [analytics, setAnalytics] = useState<AdminAnalytics | null>(null)
   const [loadingAnalytics, setLoadingAnalytics] = useState(false)
+
+  // Team state
+  const [users, setUsers] = useState<User[]>([])
+  const [loadingUsers, setLoadingUsers] = useState(false)
+  const [newStaffName, setNewStaffName] = useState('')
+  const [newStaffEmail, setNewStaffEmail] = useState('')
+  const [newStaffPassword, setNewStaffPassword] = useState('')
+  const [newStaffRole, setNewStaffRole] = useState<'support_agent' | 'admin'>('support_agent')
+  const [creatingStaff, setCreatingStaff] = useState(false)
+  const [staffError, setStaffError] = useState<string | null>(null)
+  const [staffSuccess, setStaffSuccess] = useState<string | null>(null)
 
   const fetchDocuments = async () => {
     try {
@@ -59,15 +82,89 @@ export const AdminDashboard: React.FC = () => {
     }
   }
 
+  const fetchUsers = async () => {
+    setLoadingUsers(true)
+    try {
+      const res = await api.get<User[]>('/admin/users')
+      setUsers(res.data)
+    } catch (err) {
+      console.error(err)
+    } finally {
+      setLoadingUsers(false)
+    }
+  }
+
   useEffect(() => {
-    fetchDocuments()
-    fetchAnalytics()
+    if (location.pathname.includes('/analytics')) {
+      setActiveTab('analytics')
+      void fetchAnalytics()
+    } else if (location.pathname.includes('/team')) {
+      setActiveTab('team')
+      void fetchUsers()
+    } else {
+      setActiveTab('knowledge')
+    }
+  }, [location.pathname])
+
+  useEffect(() => {
+    let ignore = false
+    const init = async () => {
+      try {
+        const [docsRes, analyticsRes, usersRes] = await Promise.all([
+          api.get<KnowledgeDocument[]>('/knowledge'),
+          api.get<AdminAnalytics>('/admin/analytics'),
+          api.get<User[]>('/admin/users')
+        ])
+        if (!ignore) {
+          setDocuments(docsRes.data)
+          setAnalytics(analyticsRes.data)
+          setUsers(usersRes.data)
+        }
+      } catch (err) {
+        console.error(err)
+      } finally {
+        if (!ignore) {
+          setLoadingDocs(false)
+          setLoadingAnalytics(false)
+          setLoadingUsers(false)
+        }
+      }
+    }
+    void init()
+    return () => {
+      ignore = true
+    }
   }, [])
 
   const handleRefresh = async () => {
     setRefreshing(true)
-    await Promise.all([fetchDocuments(), fetchAnalytics()])
+    await Promise.all([fetchDocuments(), fetchAnalytics(), fetchUsers()])
     setTimeout(() => setRefreshing(false), 400)
+  }
+
+  const handleCreateStaff = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setStaffError(null)
+    setStaffSuccess(null)
+    setCreatingStaff(true)
+    try {
+      const res = await api.post<User>('/admin/users', {
+        full_name: newStaffName.trim(),
+        email: newStaffEmail.trim(),
+        password: newStaffPassword,
+        role: newStaffRole
+      })
+      setStaffSuccess(`Added ${res.data.full_name} (${res.data.email}) as ${res.data.role === 'admin' ? 'Administrator' : 'Support Agent'}.`)
+      setNewStaffName('')
+      setNewStaffEmail('')
+      setNewStaffPassword('')
+      await fetchUsers()
+    } catch (err: unknown) {
+      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined
+      setStaffError(detail || 'Failed to create staff member.')
+    } finally {
+      setCreatingStaff(false)
+    }
   }
 
   const handleUpload = async (e: React.FormEvent) => {
@@ -90,8 +187,9 @@ export const AdminDashboard: React.FC = () => {
       setDocTitle('')
       await fetchDocuments()
       await fetchAnalytics()
-    } catch (err: any) {
-      setUploadError(err?.response?.data?.detail || 'Failed to upload and vectorize document.')
+    } catch (err: unknown) {
+      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined
+      setUploadError(detail || 'Failed to upload and vectorize document.')
     } finally {
       setUploading(false)
     }
@@ -135,27 +233,35 @@ export const AdminDashboard: React.FC = () => {
         <header className="h-14 px-6 border-b border-zinc-800/80 flex items-center justify-between bg-[#090a0c] shrink-0">
           <div className="flex items-center gap-4">
             <h2 className="text-sm font-semibold tracking-tight text-zinc-100">Enterprise Admin Hub</h2>
-            
+
             {/* Nav Tabs */}
             <div className="flex items-center p-0.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs font-medium">
               <button
                 onClick={() => setActiveTab('knowledge')}
-                className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${
-                  activeTab === 'knowledge' 
-                    ? 'bg-zinc-800 text-zinc-100 shadow-subtle font-semibold' 
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
+                className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'knowledge'
+                  ? 'bg-zinc-800 text-zinc-100 shadow-subtle font-semibold'
+                  : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
               >
                 <Database className="w-3.5 h-3.5" />
                 <span>Knowledge Base (pgvector)</span>
               </button>
               <button
-                onClick={() => { setActiveTab('analytics'); fetchAnalytics() }}
-                className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${
-                  activeTab === 'analytics' 
-                    ? 'bg-zinc-800 text-zinc-100 shadow-subtle font-semibold' 
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
+                onClick={() => { setActiveTab('team'); void fetchUsers() }}
+                className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'team'
+                  ? 'bg-zinc-800 text-zinc-100 shadow-subtle font-semibold'
+                  : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Team & Staff</span>
+              </button>
+              <button
+                onClick={() => { setActiveTab('analytics'); void fetchAnalytics() }}
+                className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'analytics'
+                  ? 'bg-zinc-800 text-zinc-100 shadow-subtle font-semibold'
+                  : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
               >
                 <BarChart3 className="w-3.5 h-3.5" />
                 <span>Platform Analytics</span>
@@ -384,8 +490,8 @@ export const AdminDashboard: React.FC = () => {
                   <div className="p-4 rounded-xl border border-zinc-800/80 bg-[#0f1012] shadow-card">
                     <span className="text-[10px] font-mono font-medium text-zinc-400 uppercase tracking-wider">Escalated Rate</span>
                     <div className="text-2xl font-bold tracking-tight text-rose-300 mt-1 font-mono">
-                      {analytics.overview.total_tickets > 0 
-                        ? `${((analytics.overview.escalated / analytics.overview.total_tickets) * 100).toFixed(0)}%` 
+                      {analytics.overview.total_tickets > 0
+                        ? `${((analytics.overview.escalated / analytics.overview.total_tickets) * 100).toFixed(0)}%`
                         : '0%'}
                     </div>
                     <span className="text-[10px] text-zinc-500 mt-1 block">{analytics.overview.escalated} critical/sensitive</span>
@@ -446,9 +552,8 @@ export const AdminDashboard: React.FC = () => {
                             </div>
                             <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
                               <div
-                                className={`h-full rounded-full transition-all duration-300 ${
-                                  p === 'critical' ? 'bg-rose-400' : p === 'high' ? 'bg-amber-400' : 'bg-blue-400'
-                                }`}
+                                className={`h-full rounded-full transition-all duration-300 ${p === 'critical' ? 'bg-rose-400' : p === 'high' ? 'bg-amber-400' : 'bg-blue-400'
+                                  }`}
                                 style={{ width: `${(count / Math.max(1, analytics.overview.total_tickets)) * 100}%` }}
                               />
                             </div>
@@ -460,6 +565,186 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </>
             )}
+          </div>
+        )}
+
+        {/* Tab 3: Team & Staff Management */}
+        {activeTab === 'team' && (
+          <div className="flex-1 overflow-y-auto p-8 max-w-6xl w-full mx-auto space-y-8">
+            {/* Add Staff Card */}
+            <div className="p-6 rounded-xl border border-zinc-800/80 bg-[#0f1012] shadow-card">
+              <div className="flex items-start justify-between mb-5">
+                <div>
+                  <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                    <UserPlus className="w-4 h-4 text-emerald-400" />
+                    <span>Onboard New Team Member</span>
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    Grant support agents access to the live triage queue and human-in-the-loop AI reply approvals, or add co-administrators.
+                  </p>
+                </div>
+                <div className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 font-mono text-[10px] text-zinc-400">
+                  Role-Based Access Control (RBAC)
+                </div>
+              </div>
+
+              {staffError && (
+                <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-rose-950/40 border border-rose-900/50 text-xs text-rose-300 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{staffError}</span>
+                </div>
+              )}
+
+              {staffSuccess && (
+                <div className="mb-4 px-3.5 py-2.5 rounded-lg bg-emerald-950/40 border border-emerald-900/50 text-xs text-emerald-300 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>{staffSuccess}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleCreateStaff} className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={newStaffName}
+                    onChange={(e) => setNewStaffName(e.target.value)}
+                    placeholder="e.g. Alex Morgan"
+                    className="w-full px-3 py-2 rounded-lg bg-zinc-900/80 border border-zinc-800 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-500 focus:ring-1 focus:ring-zinc-500 transition-all font-sans"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">Work Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={newStaffEmail}
+                    onChange={(e) => setNewStaffEmail(e.target.value)}
+                    placeholder="alex@company.com"
+                    className="w-full px-3 py-2 rounded-lg bg-zinc-900/80 border border-zinc-800 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-500 focus:ring-1 focus:ring-zinc-500 transition-all font-sans"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">Initial Password</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={newStaffPassword}
+                    onChange={(e) => setNewStaffPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full px-3 py-2 rounded-lg bg-zinc-900/80 border border-zinc-800 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-500 focus:ring-1 focus:ring-zinc-500 transition-all font-sans"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-300 mb-1.5">Assigned Role</label>
+                  <select
+                    value={newStaffRole}
+                    onChange={(e) => setNewStaffRole(e.target.value as 'support_agent' | 'admin')}
+                    className="w-full px-3 py-2 rounded-lg bg-zinc-900/80 border border-zinc-800 text-xs text-zinc-100 focus:outline-none focus:border-zinc-500 focus:ring-1 focus:ring-zinc-500 transition-all font-sans"
+                  >
+                    <option value="support_agent">Support Agent (Triage & Approvals)</option>
+                    <option value="admin">Administrator (Full Access)</option>
+                  </select>
+                </div>
+
+                <div className="md:col-span-4 flex justify-end pt-2">
+                  <button
+                    type="submit"
+                    disabled={creatingStaff || !newStaffName || !newStaffEmail || !newStaffPassword}
+                    className="px-4 py-2 rounded-lg bg-zinc-100 text-zinc-900 text-xs font-medium hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center gap-1.5 cursor-pointer shadow-subtle"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>{creatingStaff ? 'Creating Account...' : 'Create Staff Member'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* Team Directory Table */}
+            <div className="rounded-xl border border-zinc-800/80 bg-[#0f1012] overflow-hidden shadow-card">
+              <div className="p-4 border-b border-zinc-800/80 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                    <Users className="w-4 h-4 text-zinc-300" />
+                    <span>Workspace Users & Staff Directory</span>
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    {users.length} active account{users.length === 1 ? '' : 's'} registered in the system.
+                  </p>
+                </div>
+              </div>
+
+              {loadingUsers ? (
+                <div className="p-12 text-center text-xs text-zinc-500 font-mono">Loading team members...</div>
+              ) : users.length === 0 ? (
+                <div className="p-12 text-center text-xs text-zinc-500">No registered users found.</div>
+              ) : (
+                <div className="divide-y divide-zinc-800/60 overflow-x-auto">
+                  <table className="w-full text-left text-xs font-sans">
+                    <thead className="bg-zinc-900/60 text-zinc-400 border-b border-zinc-800/80 font-mono text-[11px] uppercase tracking-wider">
+                      <tr>
+                        <th className="px-5 py-3 font-medium">User</th>
+                        <th className="px-5 py-3 font-medium">Email</th>
+                        <th className="px-5 py-3 font-medium">Role</th>
+                        <th className="px-5 py-3 font-medium">Status</th>
+                        <th className="px-5 py-3 font-medium">Joined</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-800/60 text-zinc-300">
+                      {users.map((u) => {
+                        const isAdm = u.role === 'admin'
+                        const isAgt = u.role === 'support_agent'
+                        return (
+                          <tr key={u.id} className="hover:bg-zinc-900/40 transition-colors">
+                            <td className="px-5 py-3.5 flex items-center gap-3">
+                              <div className="w-7 h-7 rounded-full bg-zinc-800 border border-zinc-700/80 flex items-center justify-center text-zinc-300 font-semibold text-xs">
+                                {u.full_name ? u.full_name.charAt(0).toUpperCase() : 'U'}
+                              </div>
+                              <span className="font-medium text-zinc-200">{u.full_name}</span>
+                            </td>
+                            <td className="px-5 py-3.5 font-mono text-xs text-zinc-400">
+                              {u.email}
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium ${
+                                isAdm
+                                  ? 'bg-amber-950/60 text-amber-300 border border-amber-900/60'
+                                  : isAgt
+                                  ? 'bg-blue-950/60 text-blue-300 border border-blue-900/60'
+                                  : 'bg-zinc-800 text-zinc-300 border border-zinc-700/60'
+                              }`}>
+                                {isAdm && <Shield className="w-3 h-3 text-amber-400" />}
+                                {isAgt && <Headphones className="w-3 h-3 text-blue-400" />}
+                                {!isAdm && !isAgt && <UserIcon className="w-3 h-3 text-zinc-400" />}
+                                <span>{isAdm ? 'Administrator' : isAgt ? 'Support Agent' : 'Customer'}</span>
+                              </span>
+                            </td>
+                            <td className="px-5 py-3.5">
+                              <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                                <span>Active</span>
+                              </span>
+                            </td>
+                            <td className="px-5 py-3.5 font-mono text-[11px] text-zinc-500">
+                              {new Date(u.created_at).toLocaleDateString(undefined, {
+                                year: 'numeric',
+                                month: 'short',
+                                day: 'numeric'
+                              })}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </main>
