@@ -632,7 +632,8 @@ export const AdminDashboard: React.FC = () => {
                   <input
                     type="password"
                     required
-                    minLength={6}
+                    minLength={12}
+                    maxLength={128}
                     value={newStaffPassword}
                     onChange={(e) => setNewStaffPassword(e.target.value)}
                     placeholder="••••••••"

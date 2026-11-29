@@ -10,7 +10,7 @@ from backend.app.config import settings
 from backend.app.models.user import User, UserRole
 from backend.app.security.deps import get_current_user
 from backend.app.security.passwords import hash_password
-from backend.app.schemas.user import UserCreate
+from backend.app.schemas.user import StaffCreate, UserCreate, UserLogin
 
 client = TestClient(app)
 
@@ -23,10 +23,30 @@ def test_registration_input_rejects_privileged_role():
             "role": "admin"
         })
 
+def test_account_passwords_require_twelve_to_128_characters():
+    with pytest.raises(ValidationError):
+        UserCreate.model_validate({
+            "email": "new-user@cuort.ai",
+            "password": "Short123!",
+            "full_name": "New User"
+        })
+    with pytest.raises(ValidationError):
+        StaffCreate.model_validate({
+            "email": "staff@cuort.ai",
+            "password": "Short123!",
+            "full_name": "Staff User"
+        })
+    with pytest.raises(ValidationError):
+        UserLogin.model_validate({
+            "email": "user@cuort.ai",
+            "password": "x" * 129
+        })
+
 def test_health_check():
     response = client.get("/api/v1/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+    assert "env" not in response.json()
 
 def test_register_and_login_flow():
     test_client = TestClient(app)
@@ -102,6 +122,14 @@ def test_login_cookie_logout_origin_checks(monkeypatch):
         assert login.status_code == 200
         assert "access_token" not in login.json()
         assert "httponly" in login.headers["set-cookie"].lower()
+        assert login.headers["cache-control"] == "no-store"
+
+        token_login = TestClient(app).post("/api/v1/auth/token", data={
+            "username": user.email,
+            "password": "LongSecurePassword123!",
+        })
+        assert token_login.status_code == 200
+        assert token_login.headers["cache-control"] == "no-store"
 
         assert test_client.get("/api/v1/auth/me").status_code == 200
         rejected = test_client.post(

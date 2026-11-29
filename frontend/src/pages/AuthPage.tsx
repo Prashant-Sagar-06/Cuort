@@ -119,6 +119,8 @@ export const AuthPage: React.FC = () => {
               <input
                 type="password"
                 required
+                minLength={mode === 'signin' ? undefined : 12}
+                maxLength={128}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"

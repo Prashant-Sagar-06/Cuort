@@ -48,7 +48,6 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
     response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none';"
     return response
 
@@ -88,10 +87,10 @@ app.include_router(admin.router, prefix="/api/v1/admin", tags=["Admin Analytics"
 def root():
     return {
         "message": f"Welcome to {settings.APP_NAME} AI API",
-        "docs": "/docs",
+        "docs": None if settings.APP_ENV.lower() == "production" else "/docs",
         "health": "/api/v1/health"
     }
 
 @app.get("/api/v1/health")
 def health_check():
-    return {"status": "ok", "app": settings.APP_NAME, "env": settings.APP_ENV}
+    return {"status": "ok", "app": settings.APP_NAME}

@@ -8,21 +8,21 @@ class UserBase(BaseModel):
     full_name: str
 
 class UserCreate(UserBase):
-    password: str = Field(..., min_length=6, description="Password must be at least 6 characters")
+    password: str = Field(..., min_length=12, max_length=128, description="Password must be 12 to 128 characters")
 
     model_config = ConfigDict(extra="forbid")
 
 class StaffCreate(BaseModel):
     email: EmailStr
     full_name: str = Field(..., min_length=2, max_length=100)
-    password: str = Field(..., min_length=6, description="Password must be at least 6 characters")
+    password: str = Field(..., min_length=12, max_length=128, description="Password must be 12 to 128 characters")
     role: UserRole = Field(default=UserRole.SUPPORT_AGENT)
 
     model_config = ConfigDict(extra="forbid")
 
 class UserLogin(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(..., max_length=128)
 
 class UserResponse(UserBase):
     id: uuid.UUID

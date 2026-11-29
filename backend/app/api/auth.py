@@ -76,6 +76,8 @@ def login(
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         path="/api/v1",
     )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return {"user": user}
 
 @router.post(
@@ -84,6 +86,7 @@ def login(
     dependencies=[Depends(LOGIN_LIMITER)]
 )
 def login_for_access_token(
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db)
 ):
@@ -108,6 +111,8 @@ def login_for_access_token(
     token = create_access_token(
         data={"sub": str(user.id), "role": user.role.value, "email": user.email}
     )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return {
         "access_token": token,
         "token_type": "bearer",

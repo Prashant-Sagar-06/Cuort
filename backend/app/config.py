@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     # Security & JWT
     JWT_SECRET_KEY: str = Field(min_length=32)
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, gt=0, le=1440)
 
     # Embeddings
     EMBEDDING_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
@@ -41,6 +41,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_origins(self):
+        if self.JWT_ALGORITHM != "HS256":
+            raise ValueError("JWT_ALGORITHM must be HS256")
         if self.APP_ENV.lower() == "production":
             if not self.CORS_ORIGINS:
                 raise ValueError("Production requires at least one CORS origin")
