@@ -6,7 +6,7 @@ from backend.app.database import get_db
 from backend.app.models.user import User, UserRole
 from backend.app.schemas.user import UserCreate, UserLogin, UserResponse, SessionResponse, Token
 from backend.app.security.passwords import hash_password, verify_password
-from backend.app.security.jwt import create_access_token
+from backend.app.security.jwt import create_access_token, decode_access_token
 from backend.app.security.deps import ACCESS_TOKEN_COOKIE_NAME, get_current_user
 from backend.app.security.rate_limit import LOGIN_LIMITER, REGISTER_LIMITER
 from backend.app.config import settings
@@ -128,6 +128,44 @@ def logout(response: Response):
         secure=settings.APP_ENV.lower() == "production",
         samesite="strict",
     )
+
+
+@router.post("/refresh", response_model=SessionResponse)
+def refresh_access_token(
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Refresh access token for authenticated user.
+    Uses the existing HttpOnly cookie's access token and issues a new one.
+    Extends the session without requiring re-login.
+    """
+    # Revoke old token by deleting the cookie
+    response.delete_cookie(
+        key=ACCESS_TOKEN_COOKIE_NAME,
+        path="/api/v1",
+        httponly=True,
+        secure=settings.APP_ENV.lower() == "production",
+        samesite="strict",
+    )
+
+    # Issue new access token
+    token = create_access_token(
+        data={"sub": str(current_user.id), "role": current_user.role.value, "email": current_user.email}
+    )
+    response.set_cookie(
+        key=ACCESS_TOKEN_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=settings.APP_ENV.lower() == "production",
+        samesite="strict",
+        max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        path="/api/v1",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return {"user": current_user}
 
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_user)):

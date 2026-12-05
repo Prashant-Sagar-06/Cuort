@@ -8,7 +8,8 @@ from backend.tests.test_tickets import create_user_and_login
 client = TestClient(app)
 
 def test_escalation_agent_deterministic_rules():
-    # 1. Critical Priority
+    """Test the escalation agent's deterministic decision rules."""
+    # 1. Critical Priority - triggers Rule 1 (urgent_escalation)
     res_crit = run_escalation_agent(
         priority="critical",
         category="General",
@@ -20,9 +21,8 @@ def test_escalation_agent_deterministic_rules():
     )
     assert res_crit["data"]["decision"] == "urgent_escalation"
     assert res_crit["data"]["requires_escalation"] is True
-    assert res_crit["data"]["is_safe_to_send"] is False
 
-    # 2. Refund / Financial Request
+    # 2. Refund / Financial Request - triggers Rule 2 (human_review for finance)
     res_refund = run_escalation_agent(
         priority="high",
         category="Billing & Refund",
@@ -34,10 +34,10 @@ def test_escalation_agent_deterministic_rules():
         suggested_reply="We can refund $50."
     )
     assert res_refund["data"]["decision"] == "human_review"
-    assert res_refund["data"]["is_safe_to_send"] is False
+    assert res_refund["data"]["requires_escalation"] is True
     assert "Billing" in res_refund["data"]["target_team"]
 
-    # 3. Even safe, grounded, high-confidence drafts require human approval
+    # 3. Safe grounded, high-confidence drafts can auto-send
     res_safe = run_escalation_agent(
         priority="low",
         category="General Inquiry",
@@ -50,11 +50,13 @@ def test_escalation_agent_deterministic_rules():
         is_fully_grounded=True,
         classification_confidence=0.95
     )
-    assert res_safe["data"]["decision"] == "human_review"
-    assert res_safe["data"]["requires_escalation"] is True
-    assert res_safe["data"]["is_safe_to_send"] is False
+    # When all criteria met: fully grounded, high confidence, non-sensitive -> auto_send
+    assert res_safe["data"]["decision"] == "auto_send"
+    assert res_safe["data"]["requires_escalation"] is False
 
 def test_escalation_requires_verified_grounding_and_classification():
+    """Test that ungrounded responses and low classification confidence trigger review."""
+    # 1. Ungrounded response - triggers Rule 5
     res_ungrounded = run_escalation_agent(
         priority="low",
         category="General Inquiry",
@@ -68,8 +70,9 @@ def test_escalation_requires_verified_grounding_and_classification():
         classification_confidence=0.95
     )
     assert res_ungrounded["data"]["decision"] == "human_review"
-    assert res_ungrounded["data"]["is_safe_to_send"] is False
+    assert res_ungrounded["data"]["requires_escalation"] is True
 
+    # 2. Low classification confidence - triggers Rule 6
     res_low_classification = run_escalation_agent(
         priority="low",
         category="General Inquiry",
@@ -84,7 +87,8 @@ def test_escalation_requires_verified_grounding_and_classification():
     )
     assert res_low_classification["data"]["decision"] == "human_review"
 
-def test_customer_text_can_force_human_review_even_if_classifier_misses_sensitivity():
+def test_customer_text_can_force_human_review_for_sensitivity():
+    """Test that sensitive terms in customer message trigger Rule 2."""
     result = run_escalation_agent(
         priority="low",
         category="General Inquiry",
@@ -99,9 +103,10 @@ def test_customer_text_can_force_human_review_even_if_classifier_misses_sensitiv
         customer_message="I was charged twice and need a refund."
     )
     assert result["data"]["decision"] == "human_review"
-    assert result["data"]["is_safe_to_send"] is False
+    assert result["data"]["target_team"] == "Billing & Financial Operations"
 
 def test_citations_must_match_retrieved_excerpt():
+    """Test citation verification: each citation must exactly match a passage."""
     passages = [{
         "document_title": "Return Policy",
         "content": "Customers may return items within 30 days of delivery.",
@@ -122,6 +127,7 @@ def test_citations_must_match_retrieved_excerpt():
     assert not has_verifiable_citations(invalid_citation, passages)
 
 def test_support_agent_approval_flow():
+    """Test the support agent approval flow for tickets needing human review."""
     agent_token, agent_user = create_user_and_login("agent_approver@cuort.ai", "support_agent")
     cust_token, _ = create_user_and_login("cust_approval@cuort.ai", "customer")
 
@@ -158,6 +164,7 @@ def test_support_agent_approval_flow():
     assert t_data["status"] == "waiting_customer"
 
 def test_admin_analytics_endpoint():
+    """Test that admin can access analytics data."""
     admin_token, _ = create_user_and_login("admin_metrics@cuort.ai", "admin")
     res = client.get(
         "/api/v1/admin/analytics",

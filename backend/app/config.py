@@ -33,6 +33,16 @@ class Settings(BaseSettings):
     # Embeddings
     EMBEDDING_MODEL: str = "sentence-transformers/all-MiniLM-L6-v2"
 
+    # Knowledge search configuration
+    KNOWLEDGE_SEARCH_TOP_K: int = 4
+    KNOWLEDGE_SEARCH_MIN_SIMILARITY: float = 0.35
+
+    # Database connection pool configuration
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 20
+    DB_POOL_TIMEOUT: int = 30
+    DB_POOL_RECYCLE: int = 3600
+
     model_config = SettingsConfigDict(
         env_file=(BASE_DIR / ".env", Path(".env")),
         env_file_encoding="utf-8",
@@ -47,6 +57,9 @@ class Settings(BaseSettings):
             if not self.CORS_ORIGINS:
                 raise ValueError("Production requires at least one CORS origin")
             for origin in self.CORS_ORIGINS:
+                # Guard against wildcard CORS in production
+                if origin == "*":
+                    raise ValueError("Production CORS_ORIGINS must not contain wildcard '*'")
                 parsed_origin = urlsplit(origin)
                 if (
                     parsed_origin.scheme != "https"

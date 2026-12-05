@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, validator
 
 class KnowledgeChunkResponse(BaseModel):
     id: uuid.UUID
@@ -34,5 +34,12 @@ class KnowledgeSearchResult(BaseModel):
     metadata_json: Optional[Dict[str, Any]] = None
 
 class KnowledgeSearchRequest(BaseModel):
-    query: str = Field(..., min_length=2)
+    query: str = Field(..., min_length=2, max_length=500)
     top_k: int = Field(default=4, ge=1, le=10)
+    min_similarity: float = Field(default=0.35, ge=0.0, le=1.0)
+
+    @validator("query")
+    def sanitize_query(cls, v):
+        if v:
+            return v.replace("\n", " ").replace("\r", " ").strip()[:500]
+        return v

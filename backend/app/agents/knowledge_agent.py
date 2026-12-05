@@ -17,9 +17,17 @@ def run_knowledge_agent(
     stored in PostgreSQL pgvector.
     """
     start_time = time.time()
-    
+
+    # Sanitize inputs to prevent potential log injection or prompt manipulation
+    safe_category = category.replace("\n", " ").replace("\r", " ").strip()[:100] if category else "General"
+    safe_summary = (summary or subject).replace("\n", " ").replace("\r", " ").strip()[:1000] if (summary or subject) else ""
+
+    # Ensure parameters are within safe bounds
+    top_k = max(1, min(top_k, 50))
+    min_similarity = max(0.0, min(min_similarity, 1.0))
+
     # Formulate a rich search query combining summary, subject, and category
-    search_query = f"{category}: {summary or subject}"
+    search_query = f"{safe_category}: {safe_summary}"
 
     try:
         matches = search_knowledge_chunks(
@@ -44,10 +52,12 @@ def run_knowledge_agent(
         }
     except Exception as e:
         execution_time_ms = int((time.time() - start_time) * 1000)
+        # Sanitize error message to avoid leaking internal details
+        safe_error = str(e).replace("\n", " ").replace("\r", " ")[:500]
         return {
             "status": "failed",
             "execution_time_ms": execution_time_ms,
-            "error": str(e),
+            "error": safe_error,
             "data": {
                 "query": search_query,
                 "has_relevant_evidence": False,

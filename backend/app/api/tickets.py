@@ -1,5 +1,6 @@
 import uuid
 import secrets
+import logging
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, status
 from sqlalchemy.orm import Session
@@ -37,6 +38,8 @@ from backend.app.security.rate_limit import (
 )
 from backend.app.orchestrator.graph import execute_ticket_workflow
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter()
 
 def run_workflow_background(ticket_id: uuid.UUID):
@@ -45,7 +48,9 @@ def run_workflow_background(ticket_id: uuid.UUID):
         try:
             execute_ticket_workflow(ticket_id, db_session)
         except Exception as e:
-            print(f"[Workflow Error] Failed processing ticket {ticket_id}: {e}")
+            # Sanitize error message to avoid leaking internal details in logs
+            safe_error = str(e).replace("\n", " ").replace("\r", " ")[:500]
+            logger.error(f"Failed processing ticket {ticket_id}: {safe_error}")
 
 def generate_ticket_number() -> str:
     """Generate a clean, professional ticket identifier like TCK-A1B2C3."""

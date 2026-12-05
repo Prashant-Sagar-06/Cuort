@@ -2,6 +2,14 @@ services:
   db:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.5"
+        reservations:
+          memory: 256M
+          cpus: "0.25"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-cuort}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -21,6 +29,14 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.25"
+        reservations:
+          memory: 128M
+          cpus: "0.1"
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - cuort_redisdata:/data
@@ -37,6 +53,14 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "1.0"
+        reservations:
+          memory: 512M
+          cpus: "0.5"
     env_file:
       - .env
     environment:
@@ -66,6 +90,14 @@ services:
       args:
         VITE_API_BASE_URL: /api/v1
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: "0.5"
+        reservations:
+          memory: 128M
+          cpus: "0.25"
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
       interval: 15s
@@ -77,6 +109,14 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+        reservations:
+          memory: 64M
+          cpus: "0.1"
     environment:
       DOMAIN: ${DOMAIN:-localhost}
     ports:

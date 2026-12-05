@@ -5,6 +5,7 @@ class TicketWorkflowState(TypedDict, total=False):
     ticket_id: str
     subject: str
     description: str
+    customer_name: str
 
     # Agent 1: Complaint Intake outputs
     cleaned_complaint: Optional[str]
@@ -16,25 +17,24 @@ class TicketWorkflowState(TypedDict, total=False):
     sentiment: Optional[str]
     priority: Optional[str]
     confidence: Optional[float]
-    is_fully_grounded: Optional[bool]
-    is_critical: Optional[bool]
-    is_sensitive: Optional[bool]
+    is_critical: bool
+    is_sensitive: bool
 
-    # Escalation & routing flags
-    requires_escalation: Optional[bool]
-    escalation_reason: Optional[str]
+    # Agent 3: Knowledge Retriever outputs
+    knowledge_references: Optional[List[Dict[str, Any]]]
 
-    # Agent 4: Response Generator
+    # Agent 4: Response Generator outputs
     suggested_reply: Optional[str]
     response_confidence: Optional[float]
-    knowledge_references: Optional[List[Dict[str, Any]]]
+    is_fully_grounded: bool
 
     # Agent 5: Escalation Manager outputs
     decision: Optional[str]
     target_team: Optional[str]
     recommended_action: Optional[str]
-    is_safe_to_send: Optional[bool]
-    needs_human_approval: Optional[bool]
+    requires_escalation: bool
+    escalation_reason: Optional[str]
+    needs_human_approval: bool
 
     # Execution telemetry & audit trail
     agent_logs: List[Dict[str, Any]]

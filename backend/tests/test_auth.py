@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from unittest.mock import patch, MagicMock
 
 import pytest
 from pydantic import ValidationError
@@ -12,7 +13,12 @@ from backend.app.security.deps import get_current_user
 from backend.app.security.passwords import hash_password
 from backend.app.schemas.user import StaffCreate, UserCreate, UserLogin
 
-client = TestClient(app)
+
+@pytest.fixture
+def client():
+    """Create test client for auth tests."""
+    return TestClient(app)
+
 
 def test_registration_input_rejects_privileged_role():
     with pytest.raises(ValidationError):
@@ -43,10 +49,35 @@ def test_account_passwords_require_twelve_to_128_characters():
         })
 
 def test_health_check():
-    response = client.get("/api/v1/health")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-    assert "env" not in response.json()
+    """Test health endpoint returns ok status with comprehensive checks."""
+    # Mock the database engine to avoid external dependency
+    mock_engine = MagicMock()
+    mock_conn = MagicMock()
+    mock_engine.connect.return_value.__enter__.return_value = mock_conn
+    mock_conn.execute.return_value = None
+
+    # Mock redis attribute on app.state
+    app.state.redis = None
+
+    # Patch the engine module-level variable where health_check imports it
+    import backend.app.database as db_module
+    original_engine = db_module.engine
+    db_module.engine = mock_engine
+
+    try:
+        with TestClient(app) as test_client:
+            response = test_client.get("/api/v1/health")
+            assert response.status_code == 200
+            data = response.json()
+            assert data["status"] == "ok"
+            assert "app" in data
+            assert "checks" in data
+            assert "database" in data["checks"]
+            assert "redis" in data["checks"]
+            assert "llm_api_key" in data["checks"]
+            assert "env" not in data
+    finally:
+        db_module.engine = original_engine
 
 def test_register_and_login_flow():
     test_client = TestClient(app)
@@ -148,6 +179,7 @@ def test_login_cookie_logout_origin_checks(monkeypatch):
         app.dependency_overrides.pop(get_db, None)
 
 def test_login_invalid_password():
+    client = TestClient(app)
     res = client.post("/api/v1/auth/login", json={
         "email": "test@cuort.ai",
         "password": "wrong_password"

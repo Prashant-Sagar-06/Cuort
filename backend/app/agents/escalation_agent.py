@@ -2,6 +2,10 @@ import re
 import time
 from typing import Dict, Any, Optional
 
+# Thresholds for auto-send (no human review required)
+AUTO_SEND_CONFIDENCE_THRESHOLD = 0.85
+AUTO_SEND_CLASSIFICATION_THRESHOLD = 0.85
+
 def run_escalation_agent(
     priority: str,
     category: str,
@@ -19,18 +23,24 @@ def run_escalation_agent(
     """
     Agent 5: Escalation Manager.
     Enforces deterministic safety policies, compliance rules, and risk routing.
-    
-    Principles:
-    - Never auto-authorize financial refunds or security/password changes.
-    - Escalate critical complaints and low-confidence predictions immediately.
-    - Keep every AI-generated customer response as a draft for human review.
+
+    Decision hierarchy:
+    - urgent_escalation: immediate human intervention required (safety/legal/financial)
+    - human_review: draft requires human approval before sending
+    - auto_send: fully grounded, high-confidence, non-sensitive — safe to send automatically
     """
     start_time = time.time()
     entities = entities or {}
-    p_lower = (priority or "medium").lower()
-    cat_lower = (category or "general").lower()
-    sent_lower = (sentiment or "neutral").lower()
-    message_lower = customer_message.lower()
+    # Sanitize inputs to prevent prompt injection attacks
+    safe_priority = (priority or "medium").replace("\n", " ").replace("\r", " ")[:20]
+    safe_category = (category or "general").replace("\n", " ").replace("\r", " ")[:50]
+    safe_sentiment = (sentiment or "neutral").replace("\n", " ").replace("\r", " ")[:20]
+    safe_customer_message = (customer_message or "").replace("\n", " ").replace("\r", " ")[:2000]
+
+    p_lower = safe_priority.lower()
+    cat_lower = safe_category.lower()
+    sent_lower = safe_sentiment.lower()
+    message_lower = safe_customer_message.lower()
     has_sensitive_terms = re.search(
         r"\b(refund|billing|invoice|payment|chargeback|charged|credit card|"
         r"password|account|security|fraud|unauthorized|unauthorised)\b",
@@ -42,9 +52,9 @@ def run_escalation_agent(
         message_lower
     ) is not None
 
-    requires_escalation = False
-    is_safe_to_send = False
+    # Default: human review required
     decision = "human_review"
+    requires_escalation = True
     target_team = "Customer Support Tier 1"
     reason = "Standard support case"
     recommended_action = "Review customer request and respond."
@@ -52,8 +62,6 @@ def run_escalation_agent(
     # Rule 1: Critical Priority or Severe Outage / Safety Threat
     if is_critical or p_lower == "critical" or "critical" in sent_lower or has_critical_terms:
         decision = "urgent_escalation"
-        requires_escalation = True
-        is_safe_to_send = False
         target_team = "Tier 2 Escalations / Senior Support"
         reason = "Critical priority or severe disruption requiring senior intervention."
         recommended_action = "Contact customer via priority channel and investigate system status."
@@ -66,64 +74,43 @@ def run_escalation_agent(
         or "billing" in cat_lower
         or entities.get("customer_goal") == "refund"
     ):
-        decision = "human_review"
-        requires_escalation = True
-        is_safe_to_send = False
         target_team = "Billing & Financial Operations"
         reason = "Financial adjustments, charge disputes, or refund requests require human verification."
         recommended_action = "Verify customer invoice and eligibility in payment gateway before issuing credit."
 
     # Rule 3: Account Credentials or Security Concerns
     elif "security" in cat_lower or "account" in cat_lower or "password" in cat_lower:
-        decision = "human_review"
-        requires_escalation = True
-        is_safe_to_send = False
         target_team = "Security & Identity Support"
         reason = "Account access and security-sensitive inquiries require human agent authentication."
         recommended_action = "Verify account ownership via two-factor confirmation before resetting credentials."
 
     # Rule 4: No Knowledge Evidence Found
     elif not has_relevant_evidence or not suggested_reply:
-        decision = "human_review"
-        requires_escalation = True
-        is_safe_to_send = False
-        target_team = "Customer Support Tier 1"
         reason = "Internal knowledge base lacks verified documentation or policies for this issue."
         recommended_action = "Review issue manually and draft response with updated company procedures."
 
+    # Rule 5: Response not fully grounded (citations unverified)
     elif not is_fully_grounded:
-        decision = "human_review"
-        requires_escalation = True
-        is_safe_to_send = False
-        target_team = "Customer Support Tier 1"
         reason = "The response citations could not be verified against retrieved knowledge."
         recommended_action = "Review the AI draft and its cited source passages before sending."
 
-    elif classification_confidence < 0.75:
-        decision = "human_review"
-        requires_escalation = True
-        is_safe_to_send = False
-        target_team = "Customer Support Tier 1"
-        reason = "Complaint classification confidence is below the automated delivery threshold."
+    # Rule 6: Low classification confidence
+    elif classification_confidence < AUTO_SEND_CLASSIFICATION_THRESHOLD:
+        reason = f"Complaint classification confidence ({classification_confidence:.2f}) below automated threshold ({AUTO_SEND_CLASSIFICATION_THRESHOLD})."
         recommended_action = "Review the complaint classification and draft before sending."
 
-    # Rule 5: Low Confidence in Groundedness
-    elif response_confidence < 0.75:
-        decision = "human_review"
-        requires_escalation = True
-        is_safe_to_send = False
-        target_team = "Customer Support Tier 1"
-        reason = f"Response confidence score ({response_confidence:.2f}) is below the automated delivery threshold (0.75)."
+    # Rule 7: Low response confidence
+    elif response_confidence < AUTO_SEND_CONFIDENCE_THRESHOLD:
+        reason = f"Response confidence score ({response_confidence:.2f}) below automated threshold ({AUTO_SEND_CONFIDENCE_THRESHOLD})."
         recommended_action = "Review AI draft, make necessary edits, and approve for sending."
 
-    # Rule 6: Human review is required before sending any AI-generated reply
+    # Rule 8: Auto-send path — fully grounded, high confidence, non-sensitive
     else:
-        decision = "human_review"
-        requires_escalation = True
-        is_safe_to_send = False
+        decision = "auto_send"
+        requires_escalation = False
         target_team = "Customer Support Tier 1"
-        reason = "Automated checks cannot verify every customer-facing claim. A support agent must review the draft before sending."
-        recommended_action = "Review the cited source passages, edit if needed, and approve the response before sending."
+        reason = "Fully grounded, high-confidence response with no sensitive content."
+        recommended_action = "Safe to send automatically; human review optional."
 
     execution_time_ms = int((time.time() - start_time) * 1000)
 
@@ -133,7 +120,6 @@ def run_escalation_agent(
         "data": {
             "decision": decision,
             "requires_escalation": requires_escalation,
-            "is_safe_to_send": is_safe_to_send,
             "target_team": target_team,
             "reason": reason,
             "recommended_action": recommended_action

@@ -57,7 +57,11 @@ async def upload_knowledge_document(
             detail="File size exceeds maximum limit of 25MB"
         )
 
-    doc_title = title.strip() if title and title.strip() else file.filename
+    # Sanitize title - remove newlines, control chars, and limit length
+    safe_title = title.strip().replace("\n", " ").replace("\r", " ").strip()[:200] if title and title.strip() else None
+    # Sanitize filename as fallback title - remove newlines and control chars
+    safe_filename = file.filename.replace("\n", " ").replace("\r", " ").strip()[:200] if file.filename else "uploaded_document"
+    doc_title = safe_title if safe_title else safe_filename
 
     try:
         document = ingest_pdf_bytes(
@@ -121,6 +125,6 @@ def search_knowledge_base(
         query=search_req.query,
         db=db,
         top_k=search_req.top_k,
-        min_similarity=0.25
+        min_similarity=search_req.min_similarity
     )
     return results

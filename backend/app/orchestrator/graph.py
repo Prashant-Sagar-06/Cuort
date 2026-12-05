@@ -1,8 +1,10 @@
 import uuid
+import logging
 from typing import Dict, Any
 from sqlalchemy.orm import Session
 from langgraph.graph import StateGraph, START, END
 
+from backend.app.config import settings
 from backend.app.database import SessionLocal
 from backend.app.orchestrator.state import TicketWorkflowState
 from backend.app.agents.intake_agent import run_intake_agent
@@ -19,14 +21,16 @@ from backend.app.models.ticket import (
 )
 from backend.app.models.agent_run import AgentRun
 
+logger = logging.getLogger(__name__)
+
 def intake_node(state: TicketWorkflowState) -> Dict[str, Any]:
     """LangGraph node: Executes Agent 1 (Intake)."""
     subject = state.get("subject", "")
     description = state.get("description", "")
-    
+
     agent_res = run_intake_agent(subject, description)
     data = agent_res.get("data", {})
-    
+
     log = {
         "agent_name": "agent_1_intake",
         "input": {"subject": subject, "description": description},
@@ -85,8 +89,8 @@ def knowledge_retriever_node(state: TicketWorkflowState) -> Dict[str, Any]:
             summary=summary,
             category=category,
             db=db,
-            top_k=4,
-            min_similarity=0.30
+            top_k=settings.KNOWLEDGE_SEARCH_TOP_K,
+            min_similarity=settings.KNOWLEDGE_SEARCH_MIN_SIMILARITY
         )
 
     data = agent_res.get("data", {})
@@ -112,10 +116,22 @@ def response_generator_node(state: TicketWorkflowState) -> Dict[str, Any]:
     """LangGraph node: Executes Agent 4 (Response Generator)."""
     passages = state.get("knowledge_references", [])
     if not passages:
+        # Log the early return case for debugging and audit trail
+        logger.warning(
+            "Response generator early return: no knowledge passages found for ticket "
+            f"{state.get('ticket_id', 'unknown')}"
+        )
         return {
             "suggested_reply": None,
             "response_confidence": 0.0,
-            "is_fully_grounded": False
+            "is_fully_grounded": False,
+            "agent_logs": [{
+                "agent_name": "agent_4_response_generator",
+                "input": {"passages_count": 0},
+                "output": {"reason": "no_passages_found"},
+                "status": "completed_early",
+                "execution_time_ms": 1
+            }]
         }
 
     agent_res = run_response_agent(
@@ -202,7 +218,6 @@ def escalation_manager_node(state: TicketWorkflowState) -> Dict[str, Any]:
     return {
         "decision": data.get("decision"),
         "requires_escalation": data.get("requires_escalation"),
-        "is_safe_to_send": data.get("is_safe_to_send"),
         "target_team": data.get("target_team"),
         "escalation_reason": data.get("reason"),
         "recommended_action": data.get("recommended_action"),
@@ -281,7 +296,7 @@ def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflow
     if final_state.get("escalation_reason"):
         ticket.escalation_reason = final_state["escalation_reason"]
 
-    decision = final_state.get("decision", "human_review")
+    decision = final_state.get("decision", "human_review") or "human_review"
     suggested_reply = final_state.get("suggested_reply")
 
     # Routing actions based on Agent 5 decision
@@ -291,8 +306,8 @@ def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflow
         ticket.suggested_reply = suggested_reply
         # Add high-priority alert note
         alert = (
-            f"🚨 URGENT ESCALATION to [{final_state.get('target_team')}]:\n"
-            f"Reason: {final_state.get('escalation_reason')}\n"
+            f"URGENT ESCALATION to [{final_state.get('target_team')}]: "
+            f"Reason: {final_state.get('escalation_reason')}. "
             f"Action Required: {final_state.get('recommended_action')}"
         )
         note = TicketMessage(
@@ -303,16 +318,32 @@ def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflow
             is_internal_note=True
         )
         db.add(note)
+    elif decision == "auto_send":
+        # Auto-send: high confidence, fully grounded, non-sensitive response
+        ticket.status = TicketStatus.RESOLVED
+        ticket.needs_human_approval = False
+        ticket.suggested_reply = suggested_reply
+        # Add auto-send confirmation note
+        recommended_action = final_state.get("recommended_action", "")
+        auto_note = TicketMessage(
+            ticket_id=ticket.id,
+            sender_id=None,
+            sender_type=MessageSenderType.AI,
+            message=f"Auto-sended response (decision: {decision})" +
+                    (f" Action: {recommended_action}" if recommended_action else ""),
+            is_internal_note=True
+        )
+        db.add(auto_note)
     else:
-        final_state["decision"] = "human_review"
-        final_state["is_safe_to_send"] = False
+        # human_review or any other fallback
+        decision = "human_review"
         ticket.status = TicketStatus.IN_PROGRESS
         ticket.needs_human_approval = True
         ticket.suggested_reply = suggested_reply
         # Add internal guidance note for the support agent
         guidance = (
-            f"📋 Agent 5 Handoff [{final_state.get('target_team')}]:\n"
-            f"Reason: {final_state.get('escalation_reason')}\n"
+            f"Agent 5 Handoff [{final_state.get('target_team')}]: "
+            f"Reason: {final_state.get('escalation_reason')}. "
             f"Recommended Action: {final_state.get('recommended_action')}"
         )
         note = TicketMessage(

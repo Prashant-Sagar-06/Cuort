@@ -1,13 +1,39 @@
 import uuid
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, validator
 from backend.app.models.ticket import TicketPriority, TicketStatus, MessageSenderType
+
+# Allowed target teams for ticket escalation
+ALLOWED_ESCALATION_TEAMS = [
+    "Tier 2 Escalations / Senior Support",
+    "Billing & Financial Operations",
+    "Security & Identity Support",
+    "Customer Support Tier 1",
+]
 
 class TicketCreate(BaseModel):
     subject: str = Field(..., min_length=3, max_length=255)
-    description: str = Field(..., min_length=10)
-    category: Optional[str] = "General"
+    description: str = Field(..., min_length=10, max_length=10000)
+    category: Optional[str] = Field(default="General", max_length=100)
+
+    @validator("subject")
+    def sanitize_subject(cls, v):
+        if v:
+            return v.replace("\n", " ").replace("\r", " ").strip()[:255]
+        return v
+
+    @validator("description")
+    def sanitize_description(cls, v):
+        if v:
+            return v.replace("\n", " ").replace("\r", " ").strip()[:10000]
+        return v
+
+    @validator("category")
+    def normalize_category(cls, v):
+        if v:
+            return v.replace("\n", " ").replace("\r", " ").strip()[:100]
+        return "General"
 
 class TicketStatusUpdate(BaseModel):
     status: TicketStatus
@@ -16,7 +42,7 @@ class TicketAssignRequest(BaseModel):
     agent_id: uuid.UUID
 
 class TicketMessageCreate(BaseModel):
-    message: str = Field(..., min_length=1)
+    message: str = Field(..., min_length=1, max_length=10000)
     is_internal_note: bool = False
 
 class TicketMessageResponse(BaseModel):
@@ -32,11 +58,25 @@ class TicketMessageResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 class TicketApproveRequest(BaseModel):
-    edited_message: Optional[str] = None
+    edited_message: Optional[str] = Field(None, min_length=1, max_length=10000)
+
+    @validator("edited_message")
+    def sanitize_edited_message(cls, v):
+        if v:
+            return v.replace("\n", " ").replace("\r", " ").strip()[:10000]
+        return v
 
 class TicketEscalateRequest(BaseModel):
-    reason: str
-    target_team: Optional[str] = "Tier 2 Escalations"
+    reason: str = Field(..., min_length=5, max_length=500)
+    target_team: Optional[str] = Field(default="Customer Support Tier 1")
+
+    @validator("target_team")
+    def validate_target_team(cls, v):
+        if v and v not in ALLOWED_ESCALATION_TEAMS:
+            raise ValueError(f"target_team must be one of: {ALLOWED_ESCALATION_TEAMS}")
+        return v or "Customer Support Tier 1"
+
+    model_config = ConfigDict(extra="forbid")
 
 class TicketResponse(BaseModel):
     id: uuid.UUID

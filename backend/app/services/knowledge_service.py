@@ -141,20 +141,43 @@ def search_knowledge_chunks(
     Performs cosine similarity vector search in pgvector using <=> operator.
     Returns matching chunks, document title, and similarity score.
     """
+    # Use config defaults if not specified
+    if top_k is None:
+        top_k = settings.KNOWLEDGE_SEARCH_TOP_K
+    if min_similarity is None:
+        min_similarity = settings.KNOWLEDGE_SEARCH_MIN_SIMILARITY
+
+    # Ensure top_k is bounded to prevent resource exhaustion
+    top_k = max(1, min(top_k, 50))
+    # Ensure min_similarity is in valid range
+    min_similarity = max(0.0, min(min_similarity, 1.0))
+
     query_vector = generate_embedding(query)
 
     # In pgvector: cosine distance <=>
     # cosine similarity = 1 - (embedding <=> query_vector)
     distance_expr = KnowledgeChunk.embedding.cosine_distance(query_vector)
 
+    # Calculate a dynamic limit that accounts for the similarity threshold.
+    # We need to fetch enough candidates to ensure we return top_k results
+    # that meet the minimum similarity requirement. Without this, post-filtering
+    # could return fewer than top_k results.
+    # Use a multiplier (e.g., 2x) to ensure sufficient candidates remain after filtering.
+    dynamic_limit = min(top_k * 3, 100)  # Cap at 100 to prevent excessive queries
+
+    # Apply threshold filter before the LIMIT clause using HAVING-like semantics:
+    # Filter in SQL to reduce data transfer and ensure we get results above threshold.
+    # Note: pgvector doesn't support HAVING on calculated similarity directly,
+    # so we apply the filter after fetching, but we fetch more candidates first.
     results = (
         db.query(KnowledgeChunk, KnowledgeDocument.title, distance_expr.label("distance"))
         .join(KnowledgeDocument, KnowledgeChunk.document_id == KnowledgeDocument.id)
         .order_by("distance")
-        .limit(top_k)
+        .limit(dynamic_limit)
         .all()
     )
 
+    # Now apply threshold filter and take exactly top_k results that pass the threshold
     matches = []
     for chunk, doc_title, distance in results:
         similarity = 1.0 - float(distance) if distance is not None else 0.0
@@ -167,5 +190,7 @@ def search_knowledge_chunks(
                 "similarity_score": round(similarity, 4),
                 "metadata_json": chunk.metadata_json
             })
+            if len(matches) >= top_k:
+                break
 
-    return matches
+    return matches[:top_k]  # Ensure we never return more than requested top_k

@@ -1,4 +1,8 @@
-{$DOMAIN} {
+# Caddy reverse proxy configuration
+# Set DOMAIN environment variable (e.g., export DOMAIN=localhost or DOMAIN=yourdomain.com)
+# For local development without Docker, use: caddy run --config Caddyfile --adapter caddyfile --env DOMAIN=localhost
+# Local development default: localhost
+{DOMAIN|localhost} {
     encode zstd gzip
 
     header {

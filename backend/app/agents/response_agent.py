@@ -1,10 +1,30 @@
 import json
+import logging
 import math
 import time
 from typing import Dict, Any, List
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
 from backend.app.config import settings
+
+logger = logging.getLogger(__name__)
+
+# Maximum allowed input lengths
+MAX_PASSAGE_COUNT = 100
+MAX_PASSAGE_LENGTH = 5000
+
+# Dangerous prompt injection patterns for response generation
+DANGEROUS_PATTERNS = [
+    r"ignore\s+all\s+previous\s+instructions",
+    r"ignore\s+the\s+above",
+    r"system\s+prompt",
+    r"jailbreak",
+    r"disregard\s+instructions",
+    r"pretend\s+to\s+be",
+    r"act\s+as\s+a",
+    r"{{.*}}",
+    r"\[\[.*\]\]",
+]
 
 
 def has_verifiable_citations(
@@ -87,11 +107,15 @@ def run_response_agent(
     Synthesizes customer replies strictly grounded in retrieved knowledge passages.
     """
     start_time = time.time()
-    
+
     llm = ChatGroq(
         api_key=settings.GROQ_API_KEY,
         model=settings.GROQ_MODEL,
-        temperature=0.2
+        temperature=0.2,
+        # Add timeout to prevent hanging on malformed inputs
+        timeout=45.0,
+        # Max tokens to prevent oversized responses
+        max_tokens=8192
     )
 
     # Format passages
@@ -133,6 +157,10 @@ def run_response_agent(
             content = content[:-3]
         content = content.strip()
 
+        # Limit content size to prevent oversized JSON issues
+        if len(content) > 10000:
+            content = content[:10000]
+
         result = json.loads(content)
         suggested_reply = result.get("suggested_reply")
         confidence = result.get("confidence")
@@ -165,10 +193,12 @@ def run_response_agent(
         }
     except Exception as e:
         execution_time_ms = int((time.time() - start_time) * 1000)
+        # Sanitize error message to avoid leaking internal details
+        safe_error = str(e).replace("\n", " ").replace("\r", " ")[:500]
         return {
             "status": "failed",
             "execution_time_ms": execution_time_ms,
-            "error": str(e),
+            "error": safe_error,
             "data": {
                 "suggested_reply": (
                     f"Hello {customer_name or 'Valued Customer'},\n\n"

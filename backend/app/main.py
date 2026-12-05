@@ -92,5 +92,51 @@ def root():
     }
 
 @app.get("/api/v1/health")
-def health_check():
-    return {"status": "ok", "app": settings.APP_NAME}
+async def health_check():
+    """Comprehensive system health check - validates db, redis, and app availability."""
+    import time
+    from sqlalchemy import text
+    from redis.asyncio import RedisError
+
+    health_status = {
+        "status": "ok",
+        "app": settings.APP_NAME,
+        "checks": {},
+        "timestamp": time.time()
+    }
+
+    # Database connectivity check
+    try:
+        from backend.app.database import engine
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        health_status["checks"]["database"] = {"status": "ok"}
+    except Exception as e:
+        health_status["checks"]["database"] = {"status": "error", "error": "DB unavailable"}
+        health_status["status"] = "degraded"
+
+    # Redis connectivity check
+    try:
+        # Starlette State raises AttributeError for missing attributes
+        try:
+            redis = app.state.redis
+        except AttributeError:
+            redis = None
+        if redis is not None:
+            start = time.time()
+            await redis.ping()
+            latency = round((time.time() - start) * 1000, 2)
+            health_status["checks"]["redis"] = {"status": "ok", "latency_ms": latency}
+        else:
+            health_status["checks"]["redis"] = {"status": "not_configured"}
+    except Exception as e:
+        health_status["checks"]["redis"] = {"status": "error", "error": "Redis unavailable"}
+
+    # LLM/Groq API key validation (only checks if key is configured, not actual connectivity)
+    if settings.GROQ_API_KEY and settings.GROQ_API_KEY != "<YOUR_GROQ_API_KEY>":
+        health_status["checks"]["llm_api_key"] = {"status": "configured"}
+    else:
+        health_status["checks"]["llm_api_key"] = {"status": "missing", "warning": "GROQ_API_KEY not set or using placeholder"}
+
+    from fastapi import Response
+    return JSONResponse(content=health_status, status_code=200)
