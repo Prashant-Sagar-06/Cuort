@@ -2,11 +2,16 @@
 # Set DOMAIN environment variable (e.g., export DOMAIN=localhost or DOMAIN=yourdomain.com)
 # For local development without Docker, use: caddy run --config Caddyfile --adapter caddyfile --env DOMAIN=localhost
 # Local development default: localhost
-{DOMAIN|localhost} {
+
+# Global options to disable automatic HTTPS for localhost
+{
+    auto_https disable_redirects
+}
+
+localhost {
     encode zstd gzip
 
     header {
-        Strict-Transport-Security "max-age=31536000"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
         Referrer-Policy "strict-origin-when-cross-origin"

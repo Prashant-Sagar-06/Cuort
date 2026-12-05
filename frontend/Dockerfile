@@ -6,12 +6,14 @@ COPY frontend/package*.json ./
 RUN npm ci
 
 COPY frontend/ ./
-ARG VITE_API_BASE_URL=/api/v1
+ARG VITE_API_BASE_URL=http://localhost:8000/api/v1
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 RUN npm run build
 
-FROM nginx:1.27-alpine
-COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /app/frontend/dist /usr/share/nginx/html
-
+# Serve using Python HTTP server (simpler than nginx for local dev)
+FROM python:3.12-alpine
+WORKDIR /app
+COPY --from=build /app/frontend/dist ./dist
 EXPOSE 80
+CMD ["python", "-m", "http.server", "80", "--directory", "/app/dist"]
+
