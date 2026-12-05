@@ -91,7 +91,7 @@ def upgrade() -> None:
         sa.Column("chunk_index", sa.Integer(), nullable=False),
         sa.Column("content", sa.Text(), nullable=False),
         sa.Column("embedding", Vector(384), nullable=True),
-        sa.Column("metadata_json", sa.JSON(), nullable=True),
+        sa.Column("metadata_json", postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.CheckConstraint(
             "chunk_index >= 0",
@@ -103,13 +103,10 @@ def upgrade() -> None:
         "ix_knowledge_chunks_created_at", "knowledge_chunks", ["created_at"]
     )
 
-    # Create pgvector IVFFlat index for fast similarity search
-    # Using 100 lists as a reasonable default for the vector dimension
-    # IMPORTANT: queries use cosine distance (<=> / cosine_distance()), so the
-    # index MUST use vector_cosine_ops. An L2 index is silently ignored by
-    # cosine-distance queries, forcing a full sequential scan.
+    # Create pgvector HNSW index for fast, accurate cosine similarity search
+    # HNSW works accurately even on empty or small tables (unlike IVFFlat with lists=100).
     op.execute(
-        "CREATE INDEX IF NOT EXISTS ix_knowledge_chunks_embedding ON knowledge_chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100)"
+        "CREATE INDEX IF NOT EXISTS ix_knowledge_chunks_embedding ON knowledge_chunks USING hnsw (embedding vector_cosine_ops)"
     )
 
     # Create tickets table

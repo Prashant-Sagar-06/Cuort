@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { isAxiosError } from 'axios'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../../services/api'
 import type { KnowledgeDocument, KnowledgeSearchResult, AdminAnalytics, User } from '../../services/api'
 import { Sidebar } from '../../components/Sidebar'
+import { useAuth } from '../../context/useAuth'
 import {
   Upload,
   Trash2,
@@ -23,12 +24,15 @@ import {
 } from 'lucide-react'
 
 export const AdminDashboard: React.FC = () => {
+  const { user } = useAuth()
+  const isAdmin = user?.role === 'admin'
   const location = useLocation()
-  const [activeTab, setActiveTab] = useState<'knowledge' | 'analytics' | 'team'>(() => {
-    if (location.pathname.includes('/analytics')) return 'analytics'
-    if (location.pathname.includes('/team')) return 'team'
-    return 'knowledge'
-  })
+  const navigate = useNavigate()
+  const activeTab: 'knowledge' | 'analytics' | 'team' = location.pathname.includes('/analytics') && isAdmin
+    ? 'analytics'
+    : location.pathname.includes('/team') && isAdmin
+    ? 'team'
+    : 'knowledge'
 
   // Knowledge base state
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([])
@@ -38,6 +42,7 @@ export const AdminDashboard: React.FC = () => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   // Search sandbox state
   const [searchQuery, setSearchQuery] = useState('')
@@ -83,6 +88,7 @@ export const AdminDashboard: React.FC = () => {
   }
 
   const fetchUsers = async () => {
+    if (!isAdmin) return
     setLoadingUsers(true)
     try {
       const res = await api.get<User[]>('/admin/users')
@@ -95,30 +101,25 @@ export const AdminDashboard: React.FC = () => {
   }
 
   useEffect(() => {
-    if (location.pathname.includes('/analytics')) {
-      setActiveTab('analytics')
-      void fetchAnalytics()
-    } else if (location.pathname.includes('/team')) {
-      setActiveTab('team')
-      void fetchUsers()
-    } else {
-      setActiveTab('knowledge')
-    }
-  }, [location.pathname])
-
-  useEffect(() => {
     let ignore = false
     const init = async () => {
       try {
-        const [docsRes, analyticsRes, usersRes] = await Promise.all([
+        const requests: [
+          Promise<{ data: KnowledgeDocument[] }>,
+          Promise<{ data: AdminAnalytics }>,
+          Promise<{ data: User[] }> | Promise<null>
+        ] = [
           api.get<KnowledgeDocument[]>('/knowledge'),
           api.get<AdminAnalytics>('/admin/analytics'),
-          api.get<User[]>('/admin/users')
-        ])
+          isAdmin ? api.get<User[]>('/admin/users') : Promise.resolve(null)
+        ]
+        const [docsRes, analyticsRes, usersRes] = await Promise.all(requests)
         if (!ignore) {
           setDocuments(docsRes.data)
           setAnalytics(analyticsRes.data)
-          setUsers(usersRes.data)
+          if (usersRes) {
+            setUsers(usersRes.data)
+          }
         }
       } catch (err) {
         console.error(err)
@@ -134,11 +135,15 @@ export const AdminDashboard: React.FC = () => {
     return () => {
       ignore = true
     }
-  }, [])
+  }, [isAdmin])
 
   const handleRefresh = async () => {
     setRefreshing(true)
-    await Promise.all([fetchDocuments(), fetchAnalytics(), fetchUsers()])
+    await Promise.all([
+      fetchDocuments(),
+      fetchAnalytics(),
+      isAdmin ? fetchUsers() : Promise.resolve()
+    ])
     setTimeout(() => setRefreshing(false), 400)
   }
 
@@ -185,6 +190,9 @@ export const AdminDashboard: React.FC = () => {
       })
       setSelectedFile(null)
       setDocTitle('')
+      if (fileInputRef.current) {
+        fileInputRef.current.value = ''
+      }
       await fetchDocuments()
       await fetchAnalytics()
     } catch (err: unknown) {
@@ -224,20 +232,22 @@ export const AdminDashboard: React.FC = () => {
   }
 
   return (
-    <div className="flex h-screen bg-[#08090a] text-zinc-100 overflow-hidden font-sans antialiased selection:bg-zinc-700 selection:text-white">
+    <div className="flex h-screen flex-col overflow-hidden bg-[#08090a] text-zinc-100 font-sans antialiased selection:bg-zinc-700 selection:text-white md:flex-row">
       <Sidebar />
 
       {/* Main Container */}
-      <main className="flex-1 flex flex-col min-w-0 bg-[#0c0d0e]">
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#0c0d0e]">
         {/* Header */}
-        <header className="h-14 px-6 border-b border-zinc-800/80 flex items-center justify-between bg-[#090a0c] shrink-0">
-          <div className="flex items-center gap-4">
-            <h2 className="text-sm font-semibold tracking-tight text-zinc-100">Enterprise Admin Hub</h2>
+        <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-zinc-800/80 bg-[#090a0c] px-4 py-2 sm:px-6">
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+            <h2 className="text-sm font-semibold tracking-tight text-zinc-100">
+              {isAdmin ? 'Enterprise Admin Hub' : 'Knowledge Workspace'}
+            </h2>
 
             {/* Nav Tabs */}
             <div className="flex items-center p-0.5 rounded-lg bg-zinc-900 border border-zinc-800 text-xs font-medium">
               <button
-                onClick={() => setActiveTab('knowledge')}
+                onClick={() => navigate('/admin')}
                 className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'knowledge'
                   ? 'bg-zinc-800 text-zinc-100 shadow-subtle font-semibold'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -246,26 +256,30 @@ export const AdminDashboard: React.FC = () => {
                 <Database className="w-3.5 h-3.5" />
                 <span>Knowledge Base (pgvector)</span>
               </button>
-              <button
-                onClick={() => { setActiveTab('team'); void fetchUsers() }}
-                className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'team'
-                  ? 'bg-zinc-800 text-zinc-100 shadow-subtle font-semibold'
-                  : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-              >
-                <Users className="w-3.5 h-3.5" />
-                <span>Team & Staff</span>
-              </button>
-              <button
-                onClick={() => { setActiveTab('analytics'); void fetchAnalytics() }}
-                className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'analytics'
-                  ? 'bg-zinc-800 text-zinc-100 shadow-subtle font-semibold'
-                  : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-              >
-                <BarChart3 className="w-3.5 h-3.5" />
-                <span>Platform Analytics</span>
-              </button>
+              {isAdmin && (
+                <>
+                  <button
+                    onClick={() => { navigate('/admin/team'); void fetchUsers() }}
+                    className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'team'
+                      ? 'bg-zinc-800 text-zinc-100 shadow-subtle font-semibold'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Team & Staff</span>
+                  </button>
+                  <button
+                    onClick={() => { navigate('/admin/analytics'); void fetchAnalytics() }}
+                    className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${activeTab === 'analytics'
+                      ? 'bg-zinc-800 text-zinc-100 shadow-subtle font-semibold'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>Platform Analytics</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -320,6 +334,7 @@ export const AdminDashboard: React.FC = () => {
                 <div>
                   <label className="block text-xs font-medium text-zinc-300 mb-1.5">PDF File</label>
                   <input
+                    ref={fileInputRef}
                     type="file"
                     accept=".pdf"
                     required
@@ -393,13 +408,17 @@ export const AdminDashboard: React.FC = () => {
                           </span>
                         </td>
                         <td className="py-3 px-4 text-right">
-                          <button
-                            onClick={() => handleDelete(doc.id)}
-                            className="p-1.5 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 transition-colors cursor-pointer"
-                            title="Delete document and vector chunks"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {isAdmin ? (
+                            <button
+                              onClick={() => handleDelete(doc.id)}
+                              className="p-1.5 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-zinc-800 transition-colors cursor-pointer"
+                              title="Delete document and vector chunks"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <span className="text-[10px] font-mono text-zinc-600">Admin only</span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -726,9 +745,9 @@ export const AdminDashboard: React.FC = () => {
                               </span>
                             </td>
                             <td className="px-5 py-3.5">
-                              <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                                <span>Active</span>
+                              <span className={`inline-flex items-center gap-1.5 font-medium ${u.is_active ? 'text-emerald-400' : 'text-zinc-500'}`}>
+                                <span className={`w-1.5 h-1.5 rounded-full ${u.is_active ? 'bg-emerald-400' : 'bg-zinc-500'}`}></span>
+                                <span>{u.is_active ? 'Active' : 'Inactive'}</span>
                               </span>
                             </td>
                             <td className="px-5 py-3.5 font-mono text-[11px] text-zinc-500">

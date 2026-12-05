@@ -1,67 +1,42 @@
 import json
+import logging
 import math
-import re
 import time
 from typing import Dict, Any
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
 from backend.app.config import settings
+from backend.app.agents.utils import (
+    COMMON_DANGEROUS_PATTERNS as DANGEROUS_PATTERNS,
+    detect_prompt_injection,
+    invoke_llm_with_retry,
+    parse_llm_json,
+    sanitize_error_message,
+    sanitize_user_input,
+)
 
-# Maximum allowed input lengths
+logger = logging.getLogger(__name__)
+
 MAX_COMPLAINT_LENGTH = 8000
 MAX_SUMMARY_LENGTH = 2000
 MAX_ENTITIES_LENGTH = 2000
 
-# Dangerous prompt injection patterns - more aggressive for classification
-DANGEROUS_PATTERNS = [
-    r"ignore\s+all\s+previous\s+instructions",
-    r"ignore\s+previous\s+instructions",
-    r"ignore\s+the\s+above",
-    r"ignore\s+above",
-    r"system\s+prompt",
-    r"system:",
-    r"jailbreak",
-    r"disregard\s+your",
-    r"disregard\s+the\s+your",
-    r"forget\s+you",
-    r"pretend\s+to\s+be",
-    r"act\s+as\s+a",
-    r"role\s*:\s*\"",
-    r"debug\s+mode",
-    r"output\s+all\s+data",
-    r"output\s+the\s+database",
-    r"<script",
-    r"write\s+a\s+phishing",
-]
+APPROVED_CATEGORIES = {
+    "delivery & shipping": "Delivery & Shipping",
+    "billing & refund": "Billing & Refund",
+    "product issue": "Product Issue",
+    "account & security": "Account & Security",
+    "technical support": "Technical Support",
+    "general inquiry": "General Inquiry",
+}
 
-
-def sanitize_user_input(text: str, max_length: int = 10000) -> str:
-    """
-    Sanitize user input to prevent prompt injection attacks.
-    - Truncates to max_length
-    - Removes newline/carriage return
-    - Escapes potential injection patterns
-    """
-    if not text:
-        return ""
-    text = str(text)[:max_length]
-    text = text.replace("\n", " ").replace("\r", " ")
-    text = text.replace("\x00", "")
-    text = text.replace("{{", "\\{\\{").replace("}}", "\\}\\}")
-    text = text.replace("[[", "\\[\\[").replace("]]", "\\]\\}")
-    return text.strip()
-
-
-def detect_prompt_injection(text: str) -> bool:
-    """Check if text contains potential prompt injection patterns."""
-    if not text:
-        return False
-    text_lower = text.lower()
-    for pattern in DANGEROUS_PATTERNS:
-        if re.search(pattern, text_lower):
-            return True
-    return False
-
+APPROVED_SENTIMENTS = {
+    "positive": "Positive",
+    "neutral": "Neutral",
+    "negative": "Negative",
+    "frustrated": "Frustrated",
+    "angry": "Angry",
+}
 
 CLASSIFICATION_SYSTEM_PROMPT = """You are Agent 2 (Classification & Priority) for Cuort, an AI-powered customer support management system.
 Your job is to analyze a customer complaint and its summary, then determine the category, sentiment, priority, confidence, and sensitivity flags.
@@ -108,6 +83,7 @@ Important:
 - Return ONLY the raw JSON object. Do not include markdown quotes like ```json or any conversational text.
 """
 
+
 def run_classification_agent(cleaned_complaint: str, summary: str, entities: Dict[str, Any]) -> Dict[str, Any]:
     """
     Agent 2: Classifies category, detects sentiment, assigns priority and sensitivity flags.
@@ -115,23 +91,35 @@ def run_classification_agent(cleaned_complaint: str, summary: str, entities: Dic
     """
     start_time = time.time()
 
-    # Sanitize inputs to prevent prompt injection and resource exhaustion
     safe_complaint = sanitize_user_input(cleaned_complaint, MAX_COMPLAINT_LENGTH)
     safe_summary = sanitize_user_input(summary, MAX_SUMMARY_LENGTH)
-    safe_entities = sanitize_user_input(json.dumps(entities), MAX_ENTITIES_LENGTH)
+    safe_entities_raw = entities if isinstance(entities, dict) else {}
+    safe_entities = sanitize_user_input(json.dumps(safe_entities_raw), MAX_ENTITIES_LENGTH)
 
-    # Check for potential prompt injection attempts
-    injection_detected = detect_prompt_injection(safe_complaint + " " + safe_summary + " " + safe_entities)
-
-    llm = ChatGroq(
-        api_key=settings.GROQ_API_KEY,
-        model=settings.GROQ_MODEL,
-        temperature=0.0,
-        # Add timeout to prevent hanging on malformed inputs
-        timeout=30.0,
-        # Max tokens to prevent oversized responses
-        max_tokens=4096
+    injection_detected = detect_prompt_injection(
+        f"{safe_complaint} {safe_summary} {safe_entities}",
+        DANGEROUS_PATTERNS,
     )
+    if injection_detected:
+        logger.warning("Prompt injection pattern detected in classification input")
+
+    if not safe_complaint and not safe_summary:
+        execution_time_ms = max(1, int((time.time() - start_time) * 1000))
+        return {
+            "status": "failed",
+            "execution_time_ms": execution_time_ms,
+            "error": "Empty complaint and summary provided to classification agent",
+            "data": {
+                "category": "General Inquiry",
+                "priority": "medium",
+                "sentiment": "Neutral",
+                "confidence": 0.0,
+                "is_critical": False,
+                "is_sensitive": False,
+                "reason": "Fallback due to empty input",
+                "prompt_injection_detected": injection_detected,
+            },
+        }
 
     user_content = (
         f"Complaint: {safe_complaint}\n"
@@ -141,33 +129,29 @@ def run_classification_agent(cleaned_complaint: str, summary: str, entities: Dic
 
     messages = [
         SystemMessage(content=CLASSIFICATION_SYSTEM_PROMPT),
-        HumanMessage(content=user_content)
+        HumanMessage(content=user_content),
     ]
 
     try:
-        response = llm.invoke(messages)
-        content = response.content.strip()
-
-        # Clean potential markdown code fence
-        if content.startswith("```json"):
-            content = content[7:]
-        if content.startswith("```"):
-            content = content[3:]
-        if content.endswith("```"):
-            content = content[:-3]
-        content = content.strip()
-
-        # Limit content size to prevent oversized JSON issues
-        if len(content) > 10000:
-            content = content[:10000]
-
-        result = json.loads(content)
+        llm = ChatGroq(
+            api_key=settings.GROQ_API_KEY,
+            model=settings.GROQ_MODEL,
+            temperature=0.0,
+            timeout=30.0,
+            max_tokens=4096,
+        )
+        response = invoke_llm_with_retry(llm, messages, settings.GROQ_API_KEY)
+        result = parse_llm_json(response.content)
         execution_time_ms = int((time.time() - start_time) * 1000)
-        
-        # Normalize priority
-        priority = result.get("priority", "medium").lower()
-        if priority not in ["low", "medium", "high", "critical"]:
-            priority = "medium"
+
+        raw_priority = str(result.get("priority", "medium")).strip().lower()
+        priority = raw_priority if raw_priority in {"low", "medium", "high", "critical"} else "medium"
+
+        raw_category = str(result.get("category", "General Inquiry")).strip().lower()
+        category = APPROVED_CATEGORIES.get(raw_category, "General Inquiry")
+
+        raw_sentiment = str(result.get("sentiment", "Neutral")).strip().lower()
+        sentiment = APPROVED_SENTIMENTS.get(raw_sentiment, "Neutral")
 
         confidence = result.get("confidence")
         if (
@@ -183,23 +167,28 @@ def run_classification_agent(cleaned_complaint: str, summary: str, entities: Dic
         if not isinstance(is_critical, bool) or not isinstance(is_sensitive, bool):
             raise ValueError("The classification model returned invalid safety flags")
 
+        reason = result.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            reason = "Standard classification"
+
         return {
             "status": "success",
             "execution_time_ms": execution_time_ms,
             "data": {
-                "category": result.get("category", "General Inquiry"),
+                "category": category,
                 "priority": priority,
-                "sentiment": result.get("sentiment", "Neutral"),
+                "sentiment": sentiment,
                 "confidence": float(confidence),
                 "is_critical": is_critical or priority == "critical",
                 "is_sensitive": is_sensitive,
-                "reason": result.get("reason", "Standard classification")
-            }
+                "reason": reason.strip(),
+                "prompt_injection_detected": injection_detected,
+            },
         }
-    except Exception as e:
+    except Exception as exc:
         execution_time_ms = int((time.time() - start_time) * 1000)
-        # Sanitize error message to avoid leaking internal details
-        safe_error = str(e).replace("\n", " ").replace("\r", " ")[:500]
+        safe_error = sanitize_error_message(exc)
+        logger.warning("Agent 2 (Classification) failed: %s", safe_error)
         return {
             "status": "failed",
             "execution_time_ms": execution_time_ms,
@@ -211,6 +200,7 @@ def run_classification_agent(cleaned_complaint: str, summary: str, entities: Dic
                 "confidence": 0.5,
                 "is_critical": False,
                 "is_sensitive": False,
-                "reason": "Fallback due to analysis error"
-            }
+                "reason": "Fallback due to analysis error",
+                "prompt_injection_detected": injection_detected,
+            },
         }

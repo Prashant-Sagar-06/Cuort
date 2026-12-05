@@ -1,3 +1,4 @@
+import math
 import re
 import time
 from typing import Dict, Any, Optional
@@ -5,6 +6,14 @@ from typing import Dict, Any, Optional
 # Thresholds for auto-send (no human review required)
 AUTO_SEND_CONFIDENCE_THRESHOLD = 0.85
 AUTO_SEND_CLASSIFICATION_THRESHOLD = 0.85
+
+
+def _coerce_confidence(value: Any) -> float:
+    """Safely coerce a confidence value to a finite float in [0.0, 1.0]."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return 0.0
+    return max(0.0, min(1.0, float(value)))
+
 
 def run_escalation_agent(
     priority: str,
@@ -18,7 +27,8 @@ def run_escalation_agent(
     entities: Optional[Dict[str, Any]] = None,
     is_fully_grounded: bool = False,
     classification_confidence: float = 0.0,
-    customer_message: str = ""
+    customer_message: str = "",
+    prompt_injection_detected: bool = False,
 ) -> Dict[str, Any]:
     """
     Agent 5: Escalation Manager.
@@ -30,12 +40,15 @@ def run_escalation_agent(
     - auto_send: fully grounded, high-confidence, non-sensitive — safe to send automatically
     """
     start_time = time.time()
-    entities = entities or {}
-    # Sanitize inputs to prevent prompt injection attacks
+    entities = entities if isinstance(entities, dict) else {}
+
     safe_priority = (priority or "medium").replace("\n", " ").replace("\r", " ")[:20]
     safe_category = (category or "general").replace("\n", " ").replace("\r", " ")[:50]
     safe_sentiment = (sentiment or "neutral").replace("\n", " ").replace("\r", " ")[:20]
     safe_customer_message = (customer_message or "").replace("\n", " ").replace("\r", " ")[:2000]
+
+    safe_resp_conf = _coerce_confidence(response_confidence)
+    safe_cls_conf = _coerce_confidence(classification_confidence)
 
     p_lower = safe_priority.lower()
     cat_lower = safe_category.lower()
@@ -44,15 +57,14 @@ def run_escalation_agent(
     has_sensitive_terms = re.search(
         r"\b(refund|billing|invoice|payment|chargeback|charged|credit card|"
         r"password|account|security|fraud|unauthorized|unauthorised)\b",
-        message_lower
+        message_lower,
     ) is not None
     has_critical_terms = re.search(
         r"\b(lawsuit|legal action|lawyer|fraud|identity theft|data breach|"
         r"hacked|injury|unsafe|safety emergency|service outage)\b",
-        message_lower
+        message_lower,
     ) is not None
 
-    # Default: human review required
     decision = "human_review"
     requires_escalation = True
     target_team = "Customer Support Tier 1"
@@ -60,7 +72,7 @@ def run_escalation_agent(
     recommended_action = "Review customer request and respond."
 
     # Rule 1: Critical Priority or Severe Outage / Safety Threat
-    if is_critical or p_lower == "critical" or "critical" in sent_lower or has_critical_terms:
+    if bool(is_critical) or p_lower == "critical" or "critical" in sent_lower or has_critical_terms:
         decision = "urgent_escalation"
         target_team = "Tier 2 Escalations / Senior Support"
         reason = "Critical priority or severe disruption requiring senior intervention."
@@ -68,7 +80,7 @@ def run_escalation_agent(
 
     # Rule 2: Financial, Billing, or Refund Requests (Safety Critical)
     elif (
-        is_sensitive
+        bool(is_sensitive)
         or has_sensitive_terms
         or "refund" in cat_lower
         or "billing" in cat_lower
@@ -84,24 +96,29 @@ def run_escalation_agent(
         reason = "Account access and security-sensitive inquiries require human agent authentication."
         recommended_action = "Verify account ownership via two-factor confirmation before resetting credentials."
 
+    # Rule 3b: Potential prompt injection flagged in customer text
+    elif bool(prompt_injection_detected):
+        reason = "Potential prompt-injection pattern detected in ticket input; requiring human review."
+        recommended_action = "Review customer message manually and verify intent before replying."
+
     # Rule 4: No Knowledge Evidence Found
-    elif not has_relevant_evidence or not suggested_reply:
+    elif not bool(has_relevant_evidence) or not (suggested_reply and str(suggested_reply).strip()):
         reason = "Internal knowledge base lacks verified documentation or policies for this issue."
         recommended_action = "Review issue manually and draft response with updated company procedures."
 
     # Rule 5: Response not fully grounded (citations unverified)
-    elif not is_fully_grounded:
+    elif not bool(is_fully_grounded):
         reason = "The response citations could not be verified against retrieved knowledge."
         recommended_action = "Review the AI draft and its cited source passages before sending."
 
     # Rule 6: Low classification confidence
-    elif classification_confidence < AUTO_SEND_CLASSIFICATION_THRESHOLD:
-        reason = f"Complaint classification confidence ({classification_confidence:.2f}) below automated threshold ({AUTO_SEND_CLASSIFICATION_THRESHOLD})."
+    elif safe_cls_conf < AUTO_SEND_CLASSIFICATION_THRESHOLD:
+        reason = f"Complaint classification confidence ({safe_cls_conf:.2f}) below automated threshold ({AUTO_SEND_CLASSIFICATION_THRESHOLD})."
         recommended_action = "Review the complaint classification and draft before sending."
 
     # Rule 7: Low response confidence
-    elif response_confidence < AUTO_SEND_CONFIDENCE_THRESHOLD:
-        reason = f"Response confidence score ({response_confidence:.2f}) below automated threshold ({AUTO_SEND_CONFIDENCE_THRESHOLD})."
+    elif safe_resp_conf < AUTO_SEND_CONFIDENCE_THRESHOLD:
+        reason = f"Response confidence score ({safe_resp_conf:.2f}) below automated threshold ({AUTO_SEND_CONFIDENCE_THRESHOLD})."
         recommended_action = "Review AI draft, make necessary edits, and approve for sending."
 
     # Rule 8: Auto-send path — fully grounded, high confidence, non-sensitive
@@ -122,6 +139,6 @@ def run_escalation_agent(
             "requires_escalation": requires_escalation,
             "target_team": target_team,
             "reason": reason,
-            "recommended_action": recommended_action
-        }
+            "recommended_action": recommended_action,
+        },
     }

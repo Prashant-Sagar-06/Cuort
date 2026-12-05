@@ -11,6 +11,7 @@ class TicketWorkflowState(TypedDict, total=False):
     cleaned_complaint: Optional[str]
     summary: Optional[str]
     extracted_entities: Optional[Dict[str, Any]]
+    prompt_injection_detected: bool
 
     # Agent 2: Classification & Priority outputs
     category: Optional[str]

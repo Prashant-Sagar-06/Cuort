@@ -1,62 +1,22 @@
-import json
-import re
+import logging
 import time
 from typing import Dict, Any
 from langchain_groq import ChatGroq
 from langchain_core.messages import SystemMessage, HumanMessage
 from backend.app.config import settings
+from backend.app.agents.utils import (
+    COMMON_DANGEROUS_PATTERNS as DANGEROUS_PATTERNS,
+    detect_prompt_injection,
+    invoke_llm_with_retry,
+    parse_llm_json,
+    sanitize_error_message,
+    sanitize_user_input,
+)
 
-# Maximum allowed input lengths to prevent resource exhaustion
+logger = logging.getLogger(__name__)
+
 MAX_SUBJECT_LENGTH = 500
 MAX_DESCRIPTION_LENGTH = 10000
-
-# Dangerous prompt injection patterns to detect
-DANGEROUS_PATTERNS = [
-    r"ignore\s+all\s+previous\s+instructions",
-    r"ignore\s+the\s+above",
-    r"system\s+prompt",
-    r"jailbreak",
-    r"disregard\s+instructions",
-    r"pretend\s+to\s+be",
-    r"act\s+as\s+a",
-    r"role\s*:\s*\"",
-    r"\\server\\",
-    r"<\\|\\>|<script",
-    r"{{.*}}",
-    r"\[\[.*\]\]",
-]
-
-
-def sanitize_user_input(text: str, max_length: int = 10000) -> str:
-    """
-    Sanitize user input to prevent prompt injection attacks.
-    - Truncates to max_length
-    - Removes newline/carriage return
-    - Escapes potential injection patterns
-    """
-    if not text:
-        return ""
-    # Normalize and truncate
-    text = str(text)[:max_length]
-    text = text.replace("\n", " ").replace("\r", " ")
-    # Remove null bytes
-    text = text.replace("\x00", "")
-    # Escape template-like patterns that could be used for prompt injection
-    text = text.replace("{{", "\\{\\{").replace("}}", "\\}\\}")
-    text = text.replace("[[", "\\[\\[").replace("]]", "\\]\\]")
-    return text.strip()
-
-
-def detect_prompt_injection(text: str) -> bool:
-    """Check if text contains potential prompt injection patterns."""
-    if not text:
-        return False
-    text_lower = text.lower()
-    for pattern in DANGEROUS_PATTERNS:
-        if re.search(pattern, text_lower, re.IGNORECASE):
-            return True
-    return False
-
 
 INTAKE_SYSTEM_PROMPT = """You are Agent 1 (Complaint Intake) for Cuort, an AI-powered customer support management system.
 Your goal is to parse incoming customer complaints, extract critical details, and produce a concise summary.
@@ -79,6 +39,7 @@ Important:
 - Return ONLY the raw JSON object. Do not wrap in markdown quotes like ```json or include conversational text.
 """
 
+
 def run_intake_agent(subject: str, description: str) -> Dict[str, Any]:
     """
     Agent 1: Cleans complaint, extracts structured entities, and summarizes the issue.
@@ -86,68 +47,80 @@ def run_intake_agent(subject: str, description: str) -> Dict[str, Any]:
     """
     start_time = time.time()
 
-    # Sanitize inputs to prevent prompt injection and resource exhaustion
     safe_subject = sanitize_user_input(subject, MAX_SUBJECT_LENGTH)
     safe_description = sanitize_user_input(description, MAX_DESCRIPTION_LENGTH)
+    injection_detected = detect_prompt_injection(f"{safe_subject} {safe_description}", DANGEROUS_PATTERNS)
+    if injection_detected:
+        logger.warning("Prompt injection pattern detected in intake input")
 
-    # Check for potential prompt injection attempts
-    injection_detected = detect_prompt_injection(safe_subject + " " + safe_description)
-
-    llm = ChatGroq(
-        api_key=settings.GROQ_API_KEY,
-        model=settings.GROQ_MODEL,
-        temperature=0.0,
-        # Add timeout to prevent hanging on malformed inputs
-        timeout=30.0,
-        # Max tokens to prevent oversized responses
-        max_tokens=4096
-    )
+    if not safe_subject and not safe_description:
+        execution_time_ms = max(1, int((time.time() - start_time) * 1000))
+        return {
+            "status": "failed",
+            "execution_time_ms": execution_time_ms,
+            "error": "Empty subject and description provided to intake agent",
+            "data": {
+                "cleaned_complaint": "",
+                "summary": "",
+                "extracted_entities": {},
+                "prompt_injection_detected": injection_detected,
+            },
+        }
 
     user_content = f"Subject: {safe_subject}\nDescription: {safe_description}"
     messages = [
         SystemMessage(content=INTAKE_SYSTEM_PROMPT),
-        HumanMessage(content=user_content)
+        HumanMessage(content=user_content),
     ]
 
     try:
-        response = llm.invoke(messages)
-        content = response.content.strip()
+        llm = ChatGroq(
+            api_key=settings.GROQ_API_KEY,
+            model=settings.GROQ_MODEL,
+            temperature=0.0,
+            timeout=30.0,
+            max_tokens=4096,
+        )
+        response = invoke_llm_with_retry(llm, messages, settings.GROQ_API_KEY)
+        result = parse_llm_json(response.content)
+        if isinstance(result.get("data"), dict) and "summary" not in result:
+            result = result["data"]
 
-        # Clean potential markdown code fence
-        if content.startswith("```json"):
-            content = content[7:]
-        if content.startswith("```"):
-            content = content[3:]
-        if content.endswith("```"):
-            content = content[:-3]
-        content = content.strip()
+        cleaned_complaint = result.get("cleaned_complaint")
+        if not isinstance(cleaned_complaint, str) or not cleaned_complaint.strip():
+            cleaned_complaint = safe_description or safe_subject
 
-        # Limit content size to prevent oversized JSON issues
-        if len(content) > 10000:
-            content = content[:10000]
+        summary = result.get("summary")
+        if not isinstance(summary, str) or not summary.strip():
+            summary = safe_subject or safe_description
 
-        result = json.loads(content)
+        entities = result.get("extracted_entities")
+        if not isinstance(entities, dict):
+            entities = {}
+
         execution_time_ms = int((time.time() - start_time) * 1000)
         return {
             "status": "success",
             "execution_time_ms": execution_time_ms,
             "data": {
-                "cleaned_complaint": result.get("cleaned_complaint", description),
-                "summary": result.get("summary", subject),
-                "extracted_entities": result.get("extracted_entities", {})
-            }
+                "cleaned_complaint": cleaned_complaint.strip(),
+                "summary": summary.strip(),
+                "extracted_entities": entities,
+                "prompt_injection_detected": injection_detected,
+            },
         }
-    except Exception as e:
+    except Exception as exc:
         execution_time_ms = int((time.time() - start_time) * 1000)
-        # Sanitize error message to avoid leaking internal details
-        safe_error = str(e).replace("\n", " ").replace("\r", " ")[:500]
+        safe_error = sanitize_error_message(exc)
+        logger.warning("Agent 1 (Intake) failed: %s", safe_error)
         return {
             "status": "failed",
             "execution_time_ms": execution_time_ms,
             "error": safe_error,
             "data": {
-                "cleaned_complaint": description,
-                "summary": subject,
-                "extracted_entities": {}
-            }
+                "cleaned_complaint": safe_description,
+                "summary": safe_subject,
+                "extracted_entities": {},
+                "prompt_injection_detected": injection_detected,
+            },
         }

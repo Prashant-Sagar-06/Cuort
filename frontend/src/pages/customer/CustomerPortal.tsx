@@ -81,6 +81,36 @@ export const CustomerPortal: React.FC = () => {
     }
   }, [])
 
+  // Poll briefly while the background 5-agent workflow processes a newly opened ticket
+  useEffect(() => {
+    if (!selectedTicket || selectedTicket.status !== 'open' || selectedTicket.summary) {
+      return
+    }
+    let attempts = 0
+    const interval = setInterval(async () => {
+      attempts += 1
+      if (attempts > 10) {
+        clearInterval(interval)
+        return
+      }
+      try {
+        const [ticketRes, listRes] = await Promise.all([
+          api.get<Ticket>(`/tickets/${selectedTicket.id}`),
+          api.get<Ticket[]>('/tickets')
+        ])
+        setSelectedTicket(ticketRes.data)
+        setMessages(ticketRes.data.messages || [])
+        setTickets(listRes.data)
+        if (ticketRes.data.summary || ticketRes.data.status !== 'open') {
+          clearInterval(interval)
+        }
+      } catch {
+        clearInterval(interval)
+      }
+    }, 3000)
+    return () => clearInterval(interval)
+  }, [selectedTicket])
+
   const handleRefresh = async () => {
     setRefreshing(true)
     await fetchTickets()

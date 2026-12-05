@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field, ConfigDict, validator
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 from backend.app.models.ticket import TicketPriority, TicketStatus, MessageSenderType
 
 # Allowed target teams for ticket escalation
@@ -12,38 +12,56 @@ ALLOWED_ESCALATION_TEAMS = [
     "Customer Support Tier 1",
 ]
 
+
+def _sanitize_single_line(value: object, max_length: int) -> object:
+    if isinstance(value, str):
+        return value.replace("\n", " ").replace("\r", " ").strip()[:max_length]
+    return value
+
+
 class TicketCreate(BaseModel):
     subject: str = Field(..., min_length=3, max_length=255)
     description: str = Field(..., min_length=10, max_length=10000)
     category: Optional[str] = Field(default="General", max_length=100)
 
-    @validator("subject")
+    @field_validator("subject", mode="before")
+    @classmethod
     def sanitize_subject(cls, v):
-        if v:
-            return v.replace("\n", " ").replace("\r", " ").strip()[:255]
-        return v
+        return _sanitize_single_line(v, 255)
 
-    @validator("description")
+    @field_validator("description", mode="before")
+    @classmethod
     def sanitize_description(cls, v):
-        if v:
-            return v.replace("\n", " ").replace("\r", " ").strip()[:10000]
-        return v
+        return _sanitize_single_line(v, 10000)
 
-    @validator("category")
+    @field_validator("category", mode="before")
+    @classmethod
     def normalize_category(cls, v):
-        if v:
-            return v.replace("\n", " ").replace("\r", " ").strip()[:100]
-        return "General"
+        if isinstance(v, str):
+            cleaned = v.replace("\n", " ").replace("\r", " ").strip()[:100]
+            return cleaned or "General"
+        return v or "General"
+
 
 class TicketStatusUpdate(BaseModel):
     status: TicketStatus
 
+
 class TicketAssignRequest(BaseModel):
     agent_id: uuid.UUID
+
 
 class TicketMessageCreate(BaseModel):
     message: str = Field(..., min_length=1, max_length=10000)
     is_internal_note: bool = False
+
+    @field_validator("message", mode="before")
+    @classmethod
+    def sanitize_message(cls, v):
+        if isinstance(v, str):
+            return v.strip()[:10000]
+        return v
+
 
 class TicketMessageResponse(BaseModel):
     id: uuid.UUID
@@ -57,26 +75,39 @@ class TicketMessageResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+
 class TicketApproveRequest(BaseModel):
     edited_message: Optional[str] = Field(None, min_length=1, max_length=10000)
 
-    @validator("edited_message")
+    @field_validator("edited_message", mode="before")
+    @classmethod
     def sanitize_edited_message(cls, v):
-        if v:
-            return v.replace("\n", " ").replace("\r", " ").strip()[:10000]
+        if v is None:
+            return None
+        if isinstance(v, str):
+            cleaned = v.replace("\n", " ").replace("\r", " ").strip()[:10000]
+            return cleaned or None
         return v
+
 
 class TicketEscalateRequest(BaseModel):
     reason: str = Field(..., min_length=5, max_length=500)
     target_team: Optional[str] = Field(default="Customer Support Tier 1")
 
-    @validator("target_team")
+    @field_validator("reason", mode="before")
+    @classmethod
+    def sanitize_reason(cls, v):
+        return _sanitize_single_line(v, 500)
+
+    @field_validator("target_team")
+    @classmethod
     def validate_target_team(cls, v):
         if v and v not in ALLOWED_ESCALATION_TEAMS:
             raise ValueError(f"target_team must be one of: {ALLOWED_ESCALATION_TEAMS}")
         return v or "Customer Support Tier 1"
 
     model_config = ConfigDict(extra="forbid")
+
 
 class TicketResponse(BaseModel):
     id: uuid.UUID
@@ -102,8 +133,10 @@ class TicketResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+
 class TicketDetailResponse(TicketResponse):
     messages: List[TicketMessageResponse] = []
+
 
 class AgentRunResponse(BaseModel):
     id: uuid.UUID
@@ -115,6 +148,7 @@ class AgentRunResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
 
 class TicketTimelineResponse(BaseModel):
     ticket_id: uuid.UUID

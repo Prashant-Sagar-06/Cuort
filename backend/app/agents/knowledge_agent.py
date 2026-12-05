@@ -1,7 +1,12 @@
+import logging
 import time
-from typing import Dict, Any, List
+from typing import Dict, Any
 from sqlalchemy.orm import Session
 from backend.app.services.knowledge_service import search_knowledge_chunks
+from backend.app.agents.utils import sanitize_error_message, sanitize_user_input
+
+logger = logging.getLogger(__name__)
+
 
 def run_knowledge_agent(
     subject: str,
@@ -18,15 +23,25 @@ def run_knowledge_agent(
     """
     start_time = time.time()
 
-    # Sanitize inputs to prevent potential log injection or prompt manipulation
-    safe_category = category.replace("\n", " ").replace("\r", " ").strip()[:100] if category else "General"
-    safe_summary = (summary or subject).replace("\n", " ").replace("\r", " ").strip()[:1000] if (summary or subject) else ""
+    safe_category = sanitize_user_input(category, 100) or "General"
+    safe_summary = sanitize_user_input(summary or subject, 1000)
 
-    # Ensure parameters are within safe bounds
-    top_k = max(1, min(top_k, 50))
-    min_similarity = max(0.0, min(min_similarity, 1.0))
+    top_k = max(1, min(int(top_k), 50))
+    min_similarity = max(0.0, min(float(min_similarity), 1.0))
 
-    # Formulate a rich search query combining summary, subject, and category
+    if not safe_summary:
+        execution_time_ms = max(1, int((time.time() - start_time) * 1000))
+        return {
+            "status": "success",
+            "execution_time_ms": execution_time_ms,
+            "data": {
+                "query": "",
+                "has_relevant_evidence": False,
+                "total_matches": 0,
+                "passages": [],
+            },
+        }
+
     search_query = f"{safe_category}: {safe_summary}"
 
     try:
@@ -34,10 +49,9 @@ def run_knowledge_agent(
             query=search_query,
             db=db,
             top_k=top_k,
-            min_similarity=min_similarity
+            min_similarity=min_similarity,
         )
         execution_time_ms = int((time.time() - start_time) * 1000)
-
         has_relevant_evidence = len(matches) > 0
 
         return {
@@ -47,13 +61,13 @@ def run_knowledge_agent(
                 "query": search_query,
                 "has_relevant_evidence": has_relevant_evidence,
                 "total_matches": len(matches),
-                "passages": matches
-            }
+                "passages": matches,
+            },
         }
-    except Exception as e:
+    except Exception as exc:
         execution_time_ms = int((time.time() - start_time) * 1000)
-        # Sanitize error message to avoid leaking internal details
-        safe_error = str(e).replace("\n", " ").replace("\r", " ")[:500]
+        safe_error = sanitize_error_message(exc)
+        logger.warning("Agent 3 (Knowledge Retriever) failed: %s", safe_error)
         return {
             "status": "failed",
             "execution_time_ms": execution_time_ms,
@@ -62,6 +76,6 @@ def run_knowledge_agent(
                 "query": search_query,
                 "has_relevant_evidence": False,
                 "total_matches": 0,
-                "passages": []
-            }
+                "passages": [],
+            },
         }

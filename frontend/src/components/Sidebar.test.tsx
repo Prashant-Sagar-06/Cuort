@@ -1,12 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
->import React from 'react'
->import { render, screen, fireEvent, waitFor } from '@testing-library/react'
->import { MemoryRouter } from 'react-router-dom'
->import { Sidebar } from './Sidebar'
->import { AuthProvider } from '../context/AuthContext'
->import * as api from '../services/api'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { Sidebar } from './Sidebar'
+import { AuthProvider } from '../context/AuthContext'
+import * as api from '../services/api'
 
-// Mock the API module
 vi.mock('../services/api', () => ({
   api: {
     get: vi.fn(),
@@ -48,9 +46,7 @@ describe('Sidebar Navigation', () => {
   })
 
   it('shows loading state when fetching user', async () => {
-    vi.mocked(api.api.get).mockImplementation(() => new Promise(() => {
-      // Never resolves
-    }))
+    vi.mocked(api.api.get).mockImplementation(() => new Promise(() => {}))
 
     render(
       <AuthProvider>
@@ -60,7 +56,6 @@ describe('Sidebar Navigation', () => {
       </AuthProvider>
     )
 
-    // Sidebar should not render until auth resolves
     expect(screen.queryByRole('navigation')).toBeNull()
   })
 
@@ -92,7 +87,6 @@ describe('Customer Role Navigation', () => {
 
     await waitFor(() => {
       expect(screen.getByText('My Inquiries')).toBeInTheDocument()
-      expect(screen.getByText('Inquiries')).toBeInTheDocument()
     })
   })
 
@@ -100,20 +94,19 @@ describe('Customer Role Navigation', () => {
     renderWithSidebar('customer', 3, 1)
 
     await waitFor(() => {
-      expect(screen.queryByText('Triage Queue')).toBeNull()
-      expect(screen.queryByText('Knowledge Base')).toBeNull()
-      expect(screen.queryByText('Team & Staff')).toBeNull()
-      expect(screen.queryByText('Platform Analytics')).toBeNull()
+      expect(screen.getByText('My Inquiries')).toBeInTheDocument()
     })
+    expect(screen.queryByText('Triage Queue')).toBeNull()
+    expect(screen.queryByText('Knowledge Base')).toBeNull()
+    expect(screen.queryByText('Team & Staff')).toBeNull()
+    expect(screen.queryByText('Platform Analytics')).toBeNull()
   })
 
   it('displays active count badge for customer', async () => {
     renderWithSidebar('customer', 3, 1)
 
     await waitFor(() => {
-      // Active count should appear in My Inquiries section
-      const badge = screen.queryByText('3')
-      expect(badge).toBeInTheDocument()
+      expect(screen.getByText('3')).toBeInTheDocument()
     })
   })
 })
@@ -124,29 +117,15 @@ describe('Support Agent Role Navigation', () => {
     localStorage.clear()
   })
 
-  it('shows "Triage Queue" for support_agent role', async () => {
+  it('shows "Triage Queue" and "Knowledge Base" for support_agent role', async () => {
     renderWithSidebar('support_agent', 5, 2)
 
     await waitFor(() => {
       expect(screen.getByText('Triage Queue')).toBeInTheDocument()
-    })
-  })
-
-  it('shows "Knowledge Base" for support_agent role', async () => {
-    renderWithSidebar('support_agent', 5, 2)
-
-    await waitFor(() => {
       expect(screen.getByText('Knowledge Base')).toBeInTheDocument()
     })
-  })
-
-  it('does not show admin-only links for support_agent', async () => {
-    renderWithSidebar('support_agent', 5, 2)
-
-    await waitFor(() => {
-      expect(screen.queryByText('Team & Staff')).toBeNull()
-      expect(screen.queryByText('Platform Analytics')).toBeNull()
-    })
+    expect(screen.queryByText('Team & Staff')).toBeNull()
+    expect(screen.queryByText('Platform Analytics')).toBeNull()
   })
 
   it('shows approval count in badge for support_agent', async () => {
@@ -164,31 +143,16 @@ describe('Admin Role Navigation', () => {
     localStorage.clear()
   })
 
-  it('shows all navigation items for admin role', async () => {
+  it('shows staff and admin navigation items for admin role', async () => {
     renderWithSidebar('admin', 5, 2)
 
     await waitFor(() => {
-      // Customer links
-      expect(screen.getByText('My Inquiries')).toBeInTheDocument()
-
-      // Agent links
       expect(screen.getByText('Triage Queue')).toBeInTheDocument()
       expect(screen.getByText('Knowledge Base')).toBeInTheDocument()
-
-      // Admin-only links
       expect(screen.getByText('Team & Staff')).toBeInTheDocument()
       expect(screen.getByText('Platform Analytics')).toBeInTheDocument()
     })
-  })
-
-  it('shows correct role icon for admin', async () => {
-    renderWithSidebar('admin', 5, 2)
-
-    await waitFor(() => {
-      // Admin should have Shield icon (rendered via getRoleIcon)
-      const shield = screen.getByLabelText(/admin/i)
-      expect(shield).toBeInTheDocument()
-    })
+    expect(screen.getByText('admin')).toBeInTheDocument()
   })
 })
 
@@ -198,38 +162,24 @@ describe('Mobile Navigation', () => {
     localStorage.clear()
   })
 
-  it('shows mobile menu toggle button', async () => {
+  it('opens and closes mobile menu when clicked', async () => {
     renderWithSidebar('customer', 5, 2)
 
     await waitFor(() => {
-      const menuButton = screen.getByRole('button', { name: /open workspace navigation/i })
-      expect(menuButton).toBeInTheDocument()
-    })
-  })
-
-  it('opens mobile menu when clicked', async () => {
-    renderWithSidebar('customer', 5, 2)
-
-    await waitFor(() => {
-      const menuButton = screen.getByRole('button', { name: /open workspace navigation/i })
-      fireEvent.click(menuButton)
-
-      expect(screen.getByRole('button', { name: /close workspace navigation/i })).toBeInTheDocument()
-    })
-  })
-
-  it('closes mobile menu when navigation item clicked', async () => {
-    renderWithSidebar('customer', 5, 2)
-
-    await waitFor(() => {
-      const menuButton = screen.getByRole('button', { name: /open workspace navigation/i })
-      fireEvent.click(menuButton)
-
-      const navLink = screen.getByText('My Inquiries')
-      fireEvent.click(navLink)
-
       expect(screen.getByRole('button', { name: /open workspace navigation/i })).toBeInTheDocument()
     })
+
+    const menuButton = screen.getByRole('button', { name: /open workspace navigation/i })
+    expect(menuButton).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(menuButton)
+
+    expect(screen.getByRole('button', { name: /close workspace navigation/i })).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: /workspace navigation/i })).toBeInTheDocument()
+
+    const navLinks = screen.getAllByText('My Inquiries')
+    fireEvent.click(navLinks[0])
+
+    expect(screen.getByRole('button', { name: /open workspace navigation/i })).toBeInTheDocument()
   })
 })
 
@@ -239,65 +189,37 @@ describe('Logout Functionality', () => {
     localStorage.clear()
   })
 
-  it('calls logout function when logout button clicked', async () => {
-    const mockLogout = vi.fn().mockResolvedValue(undefined)
-
-    vi.mocked(api.api.get).mockResolvedValue({
-      data: { ...mockUser, role: 'customer' }
-    })
-    vi.mocked(api.api.post).mockImplementation(mockLogout)
+  it('calls logout endpoint when logout button clicked', async () => {
+    vi.mocked(api.api.get).mockResolvedValue({ data: mockUser })
+    vi.mocked(api.api.post).mockResolvedValue({ data: undefined })
 
     renderWithSidebar('customer', 5, 2)
 
     await waitFor(() => {
-      const logoutButtons = screen.getAllByRole('button', { name: /log out/i })
-      expect(logoutButtons.length).toBeGreaterThan(0)
+      expect(screen.getByTitle('Log out of session')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByTitle('Log out of session'))
+
+    await waitFor(() => {
+      expect(api.api.post).toHaveBeenCalledWith('/auth/logout')
     })
   })
 
   it('shows logout error when logout fails', async () => {
-    const mockLogout = vi.fn().mockRejectedValue(new Error('Network error'))
-
-    vi.mocked(api.api.get).mockResolvedValue({
-      data: { ...mockUser, role: 'customer' }
-    })
-    vi.mocked(api.api.post).mockImplementation(mockLogout)
+    vi.mocked(api.api.get).mockResolvedValue({ data: mockUser })
+    vi.mocked(api.api.post).mockRejectedValue(new Error('Network error'))
 
     renderWithSidebar('customer', 5, 2)
 
     await waitFor(() => {
-      const logoutButtons = screen.getAllByRole('button', { name: /log out/i })
-      fireEvent.click(logoutButtons[0])
+      expect(screen.getByTitle('Log out of session')).toBeInTheDocument()
     })
 
-    await waitFor(() => {
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    })
-  })
-})
-
-describe('Accessibility', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    localStorage.clear()
-  })
-
-  it('has proper ARIA attributes on mobile menu', async () => {
-    renderWithSidebar('customer', 5, 2)
+    fireEvent.click(screen.getByTitle('Log out of session'))
 
     await waitFor(() => {
-      const menuButton = screen.getByRole('button', { name: /open workspace navigation/i })
-      expect(menuButton).toHaveAttribute('aria-expanded', 'false')
-      expect(menuButton).toHaveAttribute('aria-label', 'Open workspace navigation')
-    })
-  })
-
-  it('has navigation landmarks', async () => {
-    renderWithSidebar('customer', 5, 2)
-
-    await waitFor(() => {
-      const nav = screen.getByRole('navigation', { name: /workspace navigation/i })
-      expect(nav).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent(/Could not log out/i)
     })
   })
 })

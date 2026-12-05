@@ -121,6 +121,8 @@ def ingest_pdf_bytes(
                 total_chunks += 1
 
         doc_record.total_chunks = total_chunks
+        if total_chunks == 0:
+            raise ValueError("No extractable text found in the uploaded PDF.")
         doc_record.status = "processed"
         db.commit()
         db.refresh(doc_record)
@@ -172,6 +174,10 @@ def search_knowledge_chunks(
     results = (
         db.query(KnowledgeChunk, KnowledgeDocument.title, distance_expr.label("distance"))
         .join(KnowledgeDocument, KnowledgeChunk.document_id == KnowledgeDocument.id)
+        .filter(
+            KnowledgeChunk.embedding.isnot(None),
+            KnowledgeDocument.status == "processed",
+        )
         .order_by("distance")
         .limit(dynamic_limit)
         .all()

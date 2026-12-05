@@ -233,6 +233,125 @@ def test_citation_verification():
     assert has_verifiable_citations(invalid_citation, passages) is False
 
 
+def test_citation_verification_type_coercion():
+    """Test citation verification handles various type representations correctly."""
+    from backend.app.agents.response_agent import has_verifiable_citations
+
+    passages = [{
+        "document_title": "Return Policy",
+        "content": "Customers may return items within 30 days of delivery.",
+        "metadata_json": {"page": 2}
+    }]
+
+    # Test string page number from LLM JSON parsing
+    citation_str_page = [{
+        "document_title": "Return Policy",
+        "page": "2",  # String from JSON parsing
+        "excerpt": "within 30 days"
+    }]
+    assert has_verifiable_citations(citation_str_page, passages) is True
+
+    # Test float page number edge case
+    citation_float_page = [{
+        "document_title": "Return Policy",
+        "page": 2.0,  # Float representation
+        "excerpt": "within 30 days"
+    }]
+    assert has_verifiable_citations(citation_float_page, passages) is True
+
+    # Test mismatched page types should fail
+    citation_wrong_page = [{
+        "document_title": "Return Policy",
+        "page": 3,  # Wrong page
+        "excerpt": "within 30 days"
+    }]
+    assert has_verifiable_citations(citation_wrong_page, passages) is False
+
+    # Test boolean page should fail (True == 1, False == 0 in Python)
+    # This was the original bug - booleans could incorrectly match
+    citation_bool_page = [{
+        "document_title": "Return Policy",
+        "page": True,  # Boolean would match 1, not 2
+        "excerpt": "within 30 days"
+    }]
+    assert has_verifiable_citations(citation_bool_page, passages) is False
+
+    # Test None page (optional field) with passage that has page
+    citation_no_page = [{
+        "document_title": "Return Policy",
+        "excerpt": "within 30 days"
+    }]
+    assert has_verifiable_citations(citation_no_page, passages) is True
+
+    # Test empty string page should fail
+    citation_empty_str_page = [{
+        "document_title": "Return Policy",
+        "page": "",  # Empty string invalid page
+        "excerpt": "within 30 days"
+    }]
+    assert has_verifiable_citations(citation_empty_str_page, passages) is False
+
+    # Test invalid string page should fail
+    citation_invalid_str_page = [{
+        "document_title": "Return Policy",
+        "page": "pagethree",  # Non-numeric string
+        "excerpt": "within 30 days"
+    }]
+    assert has_verifiable_citations(citation_invalid_str_page, passages) is False
+
+
+def test_citation_verification_edge_cases():
+    """Test edge cases in citation verification."""
+    from backend.app.agents.response_agent import has_verifiable_citations
+
+    # Empty citations list
+    assert has_verifiable_citations([], [{
+        "document_title": "Policy",
+        "content": "Content here",
+        "metadata_json": {"page": 1}
+    }]) is False
+
+    # Citation without required fields
+    assert has_verifiable_citations([{"page": 1}], [{
+        "document_title": "Policy",
+        "content": "Content",
+        "metadata_json": {"page": 1}
+    }]) is False
+
+    # Excerpt not in passage
+    assert has_verifiable_citations([{
+        "document_title": "Policy",
+        "page": 1,
+        "excerpt": "nonexistent phrase"
+    }], [{
+        "document_title": "Policy",
+        "content": "Content here",
+        "metadata_json": {"page": 1}
+    }]) is False
+
+    # Multiple citations, one invalid
+    result = has_verifiable_citations([
+        {"document_title": "Policy", "page": 1, "excerpt": "Content here"},
+        {"document_title": "Policy", "page": 1, "excerpt": "invalid excerpt"}
+    ], [{
+        "document_title": "Policy",
+        "content": "Content here and more",
+        "metadata_json": {"page": 1}
+    }])
+    assert result is False
+
+    # Multiple citations, all valid
+    result = has_verifiable_citations([
+        {"document_title": "Policy", "page": 1, "excerpt": "Content here"},
+        {"document_title": "Policy", "page": 1, "excerpt": "and more"}
+    ], [{
+        "document_title": "Policy",
+        "content": "Content here and more",
+        "metadata_json": {"page": 1}
+    }])
+    assert result is True
+
+
 def create_user_and_login(email: str, role: str):
     """Helper to create a user and get their auth token.
 

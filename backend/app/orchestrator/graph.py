@@ -17,71 +17,102 @@ from backend.app.models.ticket import (
     TicketMessage,
     TicketPriority,
     TicketStatus,
-    MessageSenderType
+    MessageSenderType,
 )
 from backend.app.models.agent_run import AgentRun
 
 logger = logging.getLogger(__name__)
 
+
+def _record_step_result(
+    state: TicketWorkflowState,
+    agent_name: str,
+    input_data: Dict[str, Any],
+    output_data: Dict[str, Any],
+    agent_res: Dict[str, Any],
+) -> tuple[list[Dict[str, Any]], list[str]]:
+    """Append an agent execution log and any error message without overwriting prior steps."""
+    status = agent_res.get("status", "success")
+    if status not in {"success", "failed"}:
+        status = "success"
+
+    logs = list(state.get("agent_logs") or [])
+    logs.append({
+        "agent_name": agent_name,
+        "input": input_data,
+        "output": output_data,
+        "status": status,
+        "execution_time_ms": int(agent_res.get("execution_time_ms") or 0),
+    })
+
+    errors = list(state.get("errors") or [])
+    if status == "failed" and agent_res.get("error"):
+        errors.append(f"{agent_name}: {agent_res['error']}")
+
+    return logs, errors
+
+
 def intake_node(state: TicketWorkflowState) -> Dict[str, Any]:
     """LangGraph node: Executes Agent 1 (Intake)."""
-    subject = state.get("subject", "")
-    description = state.get("description", "")
+    subject = state.get("subject") or ""
+    description = state.get("description") or ""
 
     agent_res = run_intake_agent(subject, description)
-    data = agent_res.get("data", {})
-
-    log = {
-        "agent_name": "agent_1_intake",
-        "input": {"subject": subject, "description": description},
-        "output": data,
-        "status": agent_res.get("status", "success"),
-        "execution_time_ms": agent_res.get("execution_time_ms", 0)
-    }
-    logs = list(state.get("agent_logs", []))
-    logs.append(log)
+    data = agent_res.get("data") or {}
+    logs, errors = _record_step_result(
+        state,
+        "agent_1_intake",
+        {"subject": subject, "description": description},
+        data,
+        agent_res,
+    )
 
     return {
         "cleaned_complaint": data.get("cleaned_complaint"),
         "summary": data.get("summary"),
-        "extracted_entities": data.get("extracted_entities"),
-        "agent_logs": logs
+        "extracted_entities": data.get("extracted_entities") or {},
+        "prompt_injection_detected": bool(data.get("prompt_injection_detected")),
+        "agent_logs": logs,
+        "errors": errors,
     }
+
 
 def classification_node(state: TicketWorkflowState) -> Dict[str, Any]:
     """LangGraph node: Executes Agent 2 (Classification & Priority)."""
-    cleaned = state.get("cleaned_complaint", "")
-    summary = state.get("summary", "")
-    entities = state.get("extracted_entities", {})
+    cleaned = state.get("cleaned_complaint") or ""
+    summary = state.get("summary") or ""
+    entities = state.get("extracted_entities") or {}
 
     agent_res = run_classification_agent(cleaned, summary, entities)
-    data = agent_res.get("data", {})
-
-    log = {
-        "agent_name": "agent_2_classification",
-        "input": {"cleaned_complaint": cleaned, "summary": summary, "entities": entities},
-        "output": data,
-        "status": agent_res.get("status", "success"),
-        "execution_time_ms": agent_res.get("execution_time_ms", 0)
-    }
-    logs = list(state.get("agent_logs", []))
-    logs.append(log)
+    data = agent_res.get("data") or {}
+    logs, errors = _record_step_result(
+        state,
+        "agent_2_classification",
+        {"cleaned_complaint": cleaned, "summary": summary, "entities": entities},
+        data,
+        agent_res,
+    )
 
     return {
         "category": data.get("category"),
         "priority": data.get("priority"),
         "sentiment": data.get("sentiment"),
         "confidence": data.get("confidence"),
-        "is_critical": data.get("is_critical"),
-        "is_sensitive": data.get("is_sensitive"),
-        "agent_logs": logs
+        "is_critical": bool(data.get("is_critical")),
+        "is_sensitive": bool(data.get("is_sensitive")),
+        "prompt_injection_detected": bool(
+            state.get("prompt_injection_detected") or data.get("prompt_injection_detected")
+        ),
+        "agent_logs": logs,
+        "errors": errors,
     }
+
 
 def knowledge_retriever_node(state: TicketWorkflowState) -> Dict[str, Any]:
     """LangGraph node: Executes Agent 3 (Knowledge Retriever)."""
-    subject = state.get("subject", "")
-    summary = state.get("summary", "")
-    category = state.get("category", "General")
+    subject = state.get("subject") or ""
+    summary = state.get("summary") or ""
+    category = state.get("category") or "General"
 
     with SessionLocal() as db:
         agent_res = run_knowledge_agent(
@@ -90,98 +121,100 @@ def knowledge_retriever_node(state: TicketWorkflowState) -> Dict[str, Any]:
             category=category,
             db=db,
             top_k=settings.KNOWLEDGE_SEARCH_TOP_K,
-            min_similarity=settings.KNOWLEDGE_SEARCH_MIN_SIMILARITY
+            min_similarity=settings.KNOWLEDGE_SEARCH_MIN_SIMILARITY,
         )
 
-    data = agent_res.get("data", {})
-    passages = data.get("passages", [])
-    has_evidence = data.get("has_relevant_evidence", False)
-
-    log = {
-        "agent_name": "agent_3_knowledge_retriever",
-        "input": {"subject": subject, "summary": summary, "category": category},
-        "output": {"total_matches": len(passages), "has_relevant_evidence": has_evidence},
-        "status": agent_res.get("status", "success"),
-        "execution_time_ms": agent_res.get("execution_time_ms", 0)
-    }
-    logs = list(state.get("agent_logs", []))
-    logs.append(log)
+    data = agent_res.get("data") or {}
+    passages = data.get("passages") or []
+    has_evidence = bool(data.get("has_relevant_evidence"))
+    logs, errors = _record_step_result(
+        state,
+        "agent_3_knowledge_retriever",
+        {"subject": subject, "summary": summary, "category": category},
+        {"total_matches": len(passages), "has_relevant_evidence": has_evidence},
+        agent_res,
+    )
 
     return {
         "knowledge_references": passages,
-        "agent_logs": logs
+        "agent_logs": logs,
+        "errors": errors,
     }
+
 
 def response_generator_node(state: TicketWorkflowState) -> Dict[str, Any]:
     """LangGraph node: Executes Agent 4 (Response Generator)."""
-    passages = state.get("knowledge_references", [])
+    passages = state.get("knowledge_references") or []
     if not passages:
-        # Log the early return case for debugging and audit trail
         logger.warning(
-            "Response generator early return: no knowledge passages found for ticket "
-            f"{state.get('ticket_id', 'unknown')}"
+            "Response generator early return: no knowledge passages found for ticket %s",
+            state.get("ticket_id", "unknown"),
+        )
+        logs, errors = _record_step_result(
+            state,
+            "agent_4_response_generator",
+            {"passages_count": 0},
+            {"reason": "no_passages_found", "skipped_generation": True},
+            {"status": "success", "execution_time_ms": 1},
         )
         return {
             "suggested_reply": None,
             "response_confidence": 0.0,
             "is_fully_grounded": False,
-            "agent_logs": [{
-                "agent_name": "agent_4_response_generator",
-                "input": {"passages_count": 0},
-                "output": {"reason": "no_passages_found"},
-                "status": "completed_early",
-                "execution_time_ms": 1
-            }]
+            "agent_logs": logs,
+            "errors": errors,
         }
 
     agent_res = run_response_agent(
-        customer_name=state.get("customer_name", "Valued Customer"),
-        subject=state.get("subject", ""),
-        cleaned_complaint=state.get("cleaned_complaint", ""),
-        summary=state.get("summary", ""),
-        passages=passages
+        customer_name=state.get("customer_name") or "Valued Customer",
+        subject=state.get("subject") or "",
+        cleaned_complaint=state.get("cleaned_complaint") or "",
+        summary=state.get("summary") or "",
+        passages=passages,
     )
-    data = agent_res.get("data", {})
-    suggested_reply = data.get("suggested_reply", "")
-    resp_confidence = float(data.get("confidence", 0.85))
+    data = agent_res.get("data") or {}
+    suggested_reply = data.get("suggested_reply") or ""
+    raw_conf = data.get("confidence")
+    resp_confidence = float(raw_conf) if isinstance(raw_conf, (int, float)) and not isinstance(raw_conf, bool) else 0.0
 
-    log = {
-        "agent_name": "agent_4_response_generator",
-        "input": {"passages_used": len(passages)},
-        "output": {
+    logs, errors = _record_step_result(
+        state,
+        "agent_4_response_generator",
+        {"passages_used": len(passages)},
+        {
             "suggested_reply": suggested_reply,
-            "citations": data.get("citations", []),
-            "confidence": resp_confidence
+            "citations": data.get("citations") or [],
+            "confidence": resp_confidence,
+            "is_fully_grounded": data.get("is_fully_grounded") is True,
         },
-        "status": agent_res.get("status", "success"),
-        "execution_time_ms": agent_res.get("execution_time_ms", 0)
-    }
-    logs = list(state.get("agent_logs", []))
-    logs.append(log)
+        agent_res,
+    )
 
     return {
         "suggested_reply": suggested_reply,
         "response_confidence": resp_confidence,
         "is_fully_grounded": data.get("is_fully_grounded") is True,
-        "agent_logs": logs
+        "agent_logs": logs,
+        "errors": errors,
     }
+
 
 def escalation_manager_node(state: TicketWorkflowState) -> Dict[str, Any]:
     """
     LangGraph node: Executes Agent 5 (Escalation Manager).
     Applies comprehensive safety checks, confidence thresholding, and team routing.
     """
-    priority = state.get("priority", "medium")
-    category = state.get("category", "General")
-    sentiment = state.get("sentiment", "Neutral")
-    is_critical = state.get("is_critical", False)
-    is_sensitive = state.get("is_sensitive", False)
-    passages = state.get("knowledge_references", [])
+    priority = state.get("priority") or "medium"
+    category = state.get("category") or "General"
+    sentiment = state.get("sentiment") or "Neutral"
+    is_critical = bool(state.get("is_critical"))
+    is_sensitive = bool(state.get("is_sensitive"))
+    passages = state.get("knowledge_references") or []
     has_evidence = len(passages) > 0
     suggested_reply = state.get("suggested_reply")
-    confidence = state.get("response_confidence", 0.0)
-    classification_confidence = state.get("confidence", 0.0)
-    entities = state.get("extracted_entities", {})
+    confidence = state.get("response_confidence") if state.get("response_confidence") is not None else 0.0
+    classification_confidence = state.get("confidence") if state.get("confidence") is not None else 0.0
+    entities = state.get("extracted_entities") or {}
 
     agent_res = run_escalation_agent(
         priority=priority,
@@ -193,36 +226,36 @@ def escalation_manager_node(state: TicketWorkflowState) -> Dict[str, Any]:
         response_confidence=confidence,
         suggested_reply=suggested_reply,
         entities=entities,
-        is_fully_grounded=state.get("is_fully_grounded", False) is True,
+        is_fully_grounded=state.get("is_fully_grounded") is True,
         classification_confidence=classification_confidence,
-        customer_message=f"{state.get('subject', '')}\n{state.get('description', '')}"
+        customer_message=f"{state.get('subject') or ''}\n{state.get('description') or ''}",
+        prompt_injection_detected=bool(state.get("prompt_injection_detected")),
     )
-    data = agent_res.get("data", {})
-
-    log = {
-        "agent_name": "agent_5_escalation_manager",
-        "input": {
+    data = agent_res.get("data") or {}
+    logs, errors = _record_step_result(
+        state,
+        "agent_5_escalation_manager",
+        {
             "priority": priority,
             "category": category,
             "sentiment": sentiment,
             "has_evidence": has_evidence,
-            "confidence": confidence
+            "confidence": confidence,
         },
-        "output": data,
-        "status": agent_res.get("status", "success"),
-        "execution_time_ms": agent_res.get("execution_time_ms", 0)
-    }
-    logs = list(state.get("agent_logs", []))
-    logs.append(log)
+        data,
+        agent_res,
+    )
 
     return {
         "decision": data.get("decision"),
-        "requires_escalation": data.get("requires_escalation"),
+        "requires_escalation": bool(data.get("requires_escalation")),
         "target_team": data.get("target_team"),
         "escalation_reason": data.get("reason"),
         "recommended_action": data.get("recommended_action"),
-        "agent_logs": logs
+        "agent_logs": logs,
+        "errors": errors,
     }
+
 
 def build_ticket_graph():
     """Build and compile the complete 5-agent LangGraph workflow."""
@@ -243,8 +276,10 @@ def build_ticket_graph():
 
     return graph.compile()
 
+
 # Global compiled instance
 ticket_orchestrator = build_ticket_graph()
+
 
 def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflowState:
     """
@@ -262,8 +297,9 @@ def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflow
         "customer_name": customer_name,
         "subject": ticket.subject,
         "description": ticket.description,
+        "prompt_injection_detected": False,
         "agent_logs": [],
-        "errors": []
+        "errors": [],
     }
 
     final_state = ticket_orchestrator.invoke(initial_state)
@@ -276,7 +312,7 @@ def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflow
             input_data=log["input"],
             output_data=log["output"],
             status=log["status"],
-            execution_time_ms=log["execution_time_ms"]
+            execution_time_ms=log["execution_time_ms"],
         )
         db.add(run)
 
@@ -287,7 +323,7 @@ def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflow
         ticket.category = final_state["category"]
     if final_state.get("sentiment"):
         ticket.sentiment = final_state["sentiment"]
-    if final_state.get("priority"):
+    if isinstance(final_state.get("priority"), str):
         p_val = final_state["priority"].lower()
         if p_val in [p.value for p in TicketPriority]:
             ticket.priority = TicketPriority(p_val)
@@ -296,7 +332,7 @@ def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflow
     if final_state.get("escalation_reason"):
         ticket.escalation_reason = final_state["escalation_reason"]
 
-    decision = final_state.get("decision", "human_review") or "human_review"
+    decision = final_state.get("decision") or "human_review"
     suggested_reply = final_state.get("suggested_reply")
 
     # Routing actions based on Agent 5 decision
@@ -304,56 +340,54 @@ def execute_ticket_workflow(ticket_id: uuid.UUID, db: Session) -> TicketWorkflow
         ticket.status = TicketStatus.ESCALATED
         ticket.needs_human_approval = True
         ticket.suggested_reply = suggested_reply
-        # Add high-priority alert note
         alert = (
             f"URGENT ESCALATION to [{final_state.get('target_team')}]: "
             f"Reason: {final_state.get('escalation_reason')}. "
             f"Action Required: {final_state.get('recommended_action')}"
         )
-        note = TicketMessage(
+        db.add(TicketMessage(
             ticket_id=ticket.id,
             sender_id=None,
             sender_type=MessageSenderType.SYSTEM,
             message=alert,
-            is_internal_note=True
-        )
-        db.add(note)
-    elif decision == "auto_send":
-        # Auto-send: high confidence, fully grounded, non-sensitive response
+            is_internal_note=True,
+        ))
+    elif decision == "auto_send" and suggested_reply:
         ticket.status = TicketStatus.RESOLVED
         ticket.needs_human_approval = False
-        ticket.suggested_reply = suggested_reply
-        # Add auto-send confirmation note
-        recommended_action = final_state.get("recommended_action", "")
-        auto_note = TicketMessage(
+        ticket.suggested_reply = None
+        db.add(TicketMessage(
             ticket_id=ticket.id,
             sender_id=None,
             sender_type=MessageSenderType.AI,
-            message=f"Auto-sended response (decision: {decision})" +
-                    (f" Action: {recommended_action}" if recommended_action else ""),
-            is_internal_note=True
-        )
-        db.add(auto_note)
+            message=suggested_reply,
+            is_internal_note=False,
+        ))
+        recommended_action = final_state.get("recommended_action", "")
+        db.add(TicketMessage(
+            ticket_id=ticket.id,
+            sender_id=None,
+            sender_type=MessageSenderType.SYSTEM,
+            message=f"Auto-sent grounded AI response (decision: {decision})."
+            + (f" Action: {recommended_action}" if recommended_action else ""),
+            is_internal_note=True,
+        ))
     else:
-        # human_review or any other fallback
-        decision = "human_review"
         ticket.status = TicketStatus.IN_PROGRESS
         ticket.needs_human_approval = True
         ticket.suggested_reply = suggested_reply
-        # Add internal guidance note for the support agent
         guidance = (
             f"Agent 5 Handoff [{final_state.get('target_team')}]: "
             f"Reason: {final_state.get('escalation_reason')}. "
             f"Recommended Action: {final_state.get('recommended_action')}"
         )
-        note = TicketMessage(
+        db.add(TicketMessage(
             ticket_id=ticket.id,
             sender_id=None,
             sender_type=MessageSenderType.SYSTEM,
             message=guidance,
-            is_internal_note=True
-        )
-        db.add(note)
+            is_internal_note=True,
+        ))
 
     db.commit()
     db.refresh(ticket)

@@ -39,7 +39,8 @@ async def upload_knowledge_document(
     Extracts text using PyMuPDF, chunks it, generates local 384-dim embeddings,
     and stores chunks in PostgreSQL pgvector.
     """
-    if not file.filename.lower().endswith(".pdf"):
+    filename = (file.filename or "").strip()
+    if not filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only PDF documents are supported at this time"
@@ -53,24 +54,34 @@ async def upload_knowledge_document(
         )
     if len(file_bytes) > MAX_UPLOAD_SIZE_BYTES:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail="File size exceeds maximum limit of 25MB"
+        )
+    if not file_bytes.lstrip().startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid PDF file header"
         )
 
     # Sanitize title - remove newlines, control chars, and limit length
     safe_title = title.strip().replace("\n", " ").replace("\r", " ").strip()[:200] if title and title.strip() else None
     # Sanitize filename as fallback title - remove newlines and control chars
-    safe_filename = file.filename.replace("\n", " ").replace("\r", " ").strip()[:200] if file.filename else "uploaded_document"
+    safe_filename = filename.replace("\n", " ").replace("\r", " ").strip()[:200] if filename else "uploaded_document"
     doc_title = safe_title if safe_title else safe_filename
 
     try:
         document = ingest_pdf_bytes(
             file_bytes=file_bytes,
-            filename=file.filename,
+            filename=filename,
             title=doc_title,
             db=db
         )
         return document
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc)
+        )
     except Exception:
         logger.exception("Knowledge document processing failed")
         raise HTTPException(

@@ -103,8 +103,8 @@ describe('API endpoints', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    mockGet = api.get as any
-    mockPost = api.post as any
+    mockGet = vi.mocked(api.get)
+    mockPost = vi.mocked(api.post)
   })
 
   it('can fetch tickets', async () => {
@@ -193,7 +193,7 @@ describe('API error handling', () => {
       }
     }
 
-    ;(api.get as any).mockRejectedValue(error)
+    vi.mocked(api.get).mockRejectedValue(error)
 
     await expect(api.get('/tickets/nonexistent')).rejects.toMatchObject({
       response: { status: 404 }
@@ -208,7 +208,7 @@ describe('API error handling', () => {
       }
     }
 
-    ;(api.get as any).mockRejectedValue(error)
+    vi.mocked(api.get).mockRejectedValue(error)
 
     await expect(api.get('/protected-endpoint')).rejects.toMatchObject({
       response: { status: 401 }

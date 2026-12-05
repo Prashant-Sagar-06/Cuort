@@ -1,5 +1,6 @@
 import logging
-from sqlalchemy import create_engine, text
+from pathlib import Path
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 from backend.app.config import settings
 
@@ -27,15 +28,24 @@ Base = declarative_base()
 
 
 def init_db():
-    """Ensure pgvector extension is enabled. Tables should be created via Alembic migrations."""
-    # Ensure models are imported so they register on Base.metadata
+    """Ensure pgvector extension is enabled and initialize schema via Alembic on fresh databases."""
     import backend.app.models  # noqa: F401
 
     with engine.connect() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
         conn.commit()
 
-    logger.info("Database initialized - pgvector extension enabled. Use Alembic for schema migrations.")
+    inspector = inspect(engine)
+    if not inspector.has_table("users"):
+        from alembic import command
+        from alembic.config import Config
+
+        alembic_ini = Path(__file__).resolve().parent.parent / "alembic" / "alembic.ini"
+        alembic_cfg = Config(str(alembic_ini))
+        command.upgrade(alembic_cfg, "head")
+        logger.info("Fresh database detected - applied Alembic migrations to head.")
+    else:
+        logger.info("Database initialized - pgvector extension enabled.")
 
 def get_db():
     """Dependency that provides a database session per request."""

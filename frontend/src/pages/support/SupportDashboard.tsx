@@ -40,6 +40,11 @@ export const SupportDashboard: React.FC = () => {
 
   const [editableDraft, setEditableDraft] = useState('')
   const [approvingDraft, setApprovingDraft] = useState(false)
+  const [analyzing, setAnalyzing] = useState(false)
+  const [escalateOpen, setEscalateOpen] = useState(false)
+  const [escalateReason, setEscalateReason] = useState('')
+  const [escalateTeam, setEscalateTeam] = useState('Tier 2 Escalations / Senior Support')
+  const [escalating, setEscalating] = useState(false)
 
   const [showInspector, setShowInspector] = useState(false)
 
@@ -170,19 +175,56 @@ export const SupportDashboard: React.FC = () => {
     }
   }
 
+  const handleAnalyzeTicket = async () => {
+    if (!selectedTicket) return
+    setAnalyzing(true)
+    try {
+      await api.post(`/tickets/${selectedTicket.id}/analyze`)
+      await loadTicketDetail(selectedTicket.id)
+      await fetchTickets()
+      setShowInspector(true)
+    } catch (err: unknown) {
+      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined
+      alert(detail || 'Failed to run AI analysis')
+    } finally {
+      setAnalyzing(false)
+    }
+  }
+
+  const handleEscalateTicket = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedTicket || !escalateReason.trim()) return
+    setEscalating(true)
+    try {
+      await api.post(`/tickets/${selectedTicket.id}/escalate`, {
+        reason: escalateReason.trim(),
+        target_team: escalateTeam
+      })
+      setEscalateOpen(false)
+      setEscalateReason('')
+      await loadTicketDetail(selectedTicket.id)
+      await fetchTickets()
+    } catch (err: unknown) {
+      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined
+      alert(detail || 'Failed to escalate ticket')
+    } finally {
+      setEscalating(false)
+    }
+  }
+
   const approvalCount = tickets.filter(t => t.needs_human_approval).length
 
   return (
-    <div className="flex h-screen bg-[#09090b] text-zinc-100 overflow-hidden font-sans antialiased">
+    <div className="flex h-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100 font-sans antialiased md:flex-row">
       <Sidebar
         activeCount={tickets.filter(t => t.status !== 'resolved' && t.status !== 'closed').length}
         approvalCount={approvalCount}
       />
 
-      <main className="flex-1 flex min-h-0 overflow-hidden">
+      <main className="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden md:flex-row">
 
         {/* ── Left column: ticket list ─────────────────────── */}
-        <div className="w-72 shrink-0 border-r border-zinc-800 flex flex-col bg-[#09090b]">
+        <div className="h-52 w-full shrink-0 border-b border-zinc-800 flex flex-col bg-[#09090b] md:h-auto md:w-72 md:border-b-0 md:border-r">
 
           {/* List header */}
           <div className="px-4 pt-5 pb-3 shrink-0">
@@ -315,7 +357,7 @@ export const SupportDashboard: React.FC = () => {
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {!selectedTicket.assigned_agent_id && (
                     <button
                       onClick={handleAssignToMe}
@@ -323,6 +365,24 @@ export const SupportDashboard: React.FC = () => {
                     >
                       <UserCheck className="w-3.5 h-3.5" />
                       Assign to me
+                    </button>
+                  )}
+                  <button
+                    onClick={handleAnalyzeTicket}
+                    disabled={analyzing}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-700/70 bg-zinc-800/60 hover:bg-zinc-800 text-xs font-medium text-zinc-300 transition-colors disabled:opacity-50 cursor-pointer"
+                    title="Run 5-agent AI pipeline"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span>{analyzing ? 'Analyzing…' : 'Analyze'}</span>
+                  </button>
+                  {selectedTicket.status !== 'escalated' && selectedTicket.status !== 'closed' && (
+                    <button
+                      onClick={() => setEscalateOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-900/50 bg-rose-950/30 hover:bg-rose-950/50 text-xs font-medium text-rose-300 transition-colors cursor-pointer"
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      <span>Escalate</span>
                     </button>
                   )}
                   <select
@@ -517,6 +577,59 @@ export const SupportDashboard: React.FC = () => {
           </div>
         )}
       </main>
+
+      {escalateOpen && selectedTicket && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-xl border border-zinc-800 bg-[#0f1012] p-5 shadow-card">
+            <h3 className="text-sm font-semibold text-zinc-100 mb-1">Escalate Ticket {selectedTicket.ticket_number}</h3>
+            <p className="text-xs text-zinc-400 mb-4">Route this ticket to a specialized support tier with an audit note.</p>
+            <form onSubmit={handleEscalateTicket} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">Target Team</label>
+                <select
+                  value={escalateTeam}
+                  onChange={(e) => setEscalateTeam(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 focus:outline-none focus:border-zinc-500"
+                >
+                  <option value="Tier 2 Escalations / Senior Support">Tier 2 Escalations / Senior Support</option>
+                  <option value="Billing & Financial Operations">Billing & Financial Operations</option>
+                  <option value="Security & Identity Support">Security & Identity Support</option>
+                  <option value="Customer Support Tier 1">Customer Support Tier 1</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">Escalation Reason</label>
+                <textarea
+                  rows={3}
+                  required
+                  minLength={5}
+                  maxLength={500}
+                  value={escalateReason}
+                  onChange={(e) => setEscalateReason(e.target.value)}
+                  placeholder="Describe why senior or specialist attention is needed..."
+                  className="w-full px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-500 resize-none"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setEscalateOpen(false)}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-800 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={escalating || escalateReason.trim().length < 5}
+                  className="px-4 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-zinc-950 text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                >
+                  {escalating ? 'Escalating…' : 'Confirm Escalation'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

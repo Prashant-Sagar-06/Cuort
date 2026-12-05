@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from typing import Optional
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
@@ -6,8 +7,13 @@ from backend.app.database import get_db
 from backend.app.models.user import User, UserRole
 from backend.app.schemas.user import UserCreate, UserLogin, UserResponse, SessionResponse, Token
 from backend.app.security.passwords import hash_password, verify_password
-from backend.app.security.jwt import create_access_token, decode_access_token
-from backend.app.security.deps import ACCESS_TOKEN_COOKIE_NAME, get_current_user
+from backend.app.security.jwt import create_access_token
+from backend.app.security.deps import (
+    ACCESS_TOKEN_COOKIE_NAME,
+    get_current_user,
+    oauth2_scheme,
+    revoke_token_in_redis,
+)
 from backend.app.security.rate_limit import LOGIN_LIMITER, REGISTER_LIMITER
 from backend.app.config import settings
 
@@ -94,7 +100,8 @@ def login_for_access_token(
     OAuth2 compatible token login for Swagger UI Authorize modal.
     Accepts 'username' (which is the email) and 'password'.
     """
-    user = db.query(User).filter(User.email == form_data.username).first()
+    normalized_username = (form_data.username or "").strip().lower()
+    user = db.query(User).filter(User.email == normalized_username).first()
     if not user or not verify_password(form_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -120,7 +127,13 @@ def login_for_access_token(
     }
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(response: Response):
+async def logout(
+    request: Request,
+    response: Response,
+    token: Optional[str] = Depends(oauth2_scheme),
+    access_token: Optional[str] = Cookie(default=None, alias=ACCESS_TOKEN_COOKIE_NAME),
+):
+    await revoke_token_in_redis(request, token or access_token)
     response.delete_cookie(
         key=ACCESS_TOKEN_COOKIE_NAME,
         path="/api/v1",
@@ -131,17 +144,18 @@ def logout(response: Response):
 
 
 @router.post("/refresh", response_model=SessionResponse)
-def refresh_access_token(
+async def refresh_access_token(
+    request: Request,
     response: Response,
-    db: Session = Depends(get_db),
+    token: Optional[str] = Depends(oauth2_scheme),
+    access_token: Optional[str] = Cookie(default=None, alias=ACCESS_TOKEN_COOKIE_NAME),
     current_user: User = Depends(get_current_user),
 ):
     """
     Refresh access token for authenticated user.
-    Uses the existing HttpOnly cookie's access token and issues a new one.
-    Extends the session without requiring re-login.
+    Revokes the prior token, clears the old cookie, and issues a fresh HttpOnly cookie.
     """
-    # Revoke old token by deleting the cookie
+    await revoke_token_in_redis(request, token or access_token)
     response.delete_cookie(
         key=ACCESS_TOKEN_COOKIE_NAME,
         path="/api/v1",
@@ -150,13 +164,12 @@ def refresh_access_token(
         samesite="strict",
     )
 
-    # Issue new access token
-    token = create_access_token(
+    new_token = create_access_token(
         data={"sub": str(current_user.id), "role": current_user.role.value, "email": current_user.email}
     )
     response.set_cookie(
         key=ACCESS_TOKEN_COOKIE_NAME,
-        value=token,
+        value=new_token,
         httponly=True,
         secure=settings.APP_ENV.lower() == "production",
         samesite="strict",

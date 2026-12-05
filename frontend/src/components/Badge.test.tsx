@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { describe, it, expect } from 'vitest'
 import { StatusBadge, PriorityBadge, SentimentBadge } from './Badge'
+import type { TicketPriority, TicketStatus } from '../services/api'
 
 describe('StatusBadge', () => {
   it('renders "Open" status correctly', () => {
@@ -34,7 +35,7 @@ describe('StatusBadge', () => {
   })
 
   it('defaults to "Open" for unknown status', () => {
-    render(<StatusBadge status={'unknown' as any} />)
+    render(<StatusBadge status={'unknown' as TicketStatus} />)
     expect(screen.getByText('Open')).toBeInTheDocument()
   })
 })
@@ -61,7 +62,7 @@ describe('PriorityBadge', () => {
   })
 
   it('defaults to "LOW" for unknown priority', () => {
-    render(<PriorityBadge priority={'unknown' as any} />)
+    render(<PriorityBadge priority={'unknown' as TicketPriority} />)
     expect(screen.getByText('LOW')).toBeInTheDocument()
   })
 })
@@ -69,7 +70,7 @@ describe('PriorityBadge', () => {
 describe('SentimentBadge', () => {
   it('renders positive sentiment with Smile icon', () => {
     render(<SentimentBadge sentiment="Positive" />)
-    expect(screen.getByText('positive')).toBeInTheDocument()
+    expect(screen.getByText('Positive')).toBeInTheDocument()
   })
 
   it('renders negative sentiment with Frown icon', () => {

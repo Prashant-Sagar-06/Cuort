@@ -8,7 +8,7 @@ import { SupportDashboard } from './pages/support/SupportDashboard'
 import { AdminDashboard } from './pages/admin/AdminDashboard'
 import { HomePage, NotFoundPage, TrustPage } from './pages/PublicPages'
 
-const HomeRoute: React.FC = () => {
+export const HomeRoute: React.FC = () => {
   const { user, loading } = useAuth()
 
   if (loading) {
@@ -23,7 +23,7 @@ const HomeRoute: React.FC = () => {
   return <Navigate to={user.role === 'customer' ? '/customer' : '/support'} replace />
 }
 
-const ProtectedRoute: React.FC<{ children: React.ReactNode; allowedRoles?: string[] }> = ({
+export const ProtectedRoute: React.FC<{ children: React.ReactNode; allowedRoles?: string[] }> = ({
   children,
   allowedRoles
 }) => {

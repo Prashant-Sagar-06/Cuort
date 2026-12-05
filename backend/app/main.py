@@ -9,6 +9,7 @@ from backend.app.config import settings
 from backend.app.database import init_db
 from backend.app.api import auth, tickets, knowledge, admin
 from backend.app.security.deps import ACCESS_TOKEN_COOKIE_NAME
+from backend.app.agents.utils import is_groq_key_configured
 
 logger = logging.getLogger(__name__)
 
@@ -91,52 +92,72 @@ def root():
         "health": "/api/v1/health"
     }
 
-@app.get("/api/v1/health")
-async def health_check():
-    """Comprehensive system health check - validates db, redis, and app availability."""
+async def _run_dependency_checks() -> dict:
+    """Run database, Redis, and LLM configuration checks."""
     import time
     from sqlalchemy import text
-    from redis.asyncio import RedisError
 
-    health_status = {
-        "status": "ok",
-        "app": settings.APP_NAME,
-        "checks": {},
-        "timestamp": time.time()
-    }
+    checks = {}
+    ready = True
 
-    # Database connectivity check
     try:
         from backend.app.database import engine
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-        health_status["checks"]["database"] = {"status": "ok"}
-    except Exception as e:
-        health_status["checks"]["database"] = {"status": "error", "error": "DB unavailable"}
-        health_status["status"] = "degraded"
+        checks["database"] = {"status": "ok"}
+    except Exception:
+        checks["database"] = {"status": "error", "error": "DB unavailable"}
+        ready = False
 
-    # Redis connectivity check
     try:
-        # Starlette State raises AttributeError for missing attributes
-        try:
-            redis = app.state.redis
-        except AttributeError:
-            redis = None
+        redis = getattr(app.state, "redis", None)
         if redis is not None:
             start = time.time()
             await redis.ping()
             latency = round((time.time() - start) * 1000, 2)
-            health_status["checks"]["redis"] = {"status": "ok", "latency_ms": latency}
+            checks["redis"] = {"status": "ok", "latency_ms": latency}
         else:
-            health_status["checks"]["redis"] = {"status": "not_configured"}
-    except Exception as e:
-        health_status["checks"]["redis"] = {"status": "error", "error": "Redis unavailable"}
+            checks["redis"] = {"status": "not_configured"}
+            if settings.APP_ENV.lower() == "production":
+                ready = False
+    except Exception:
+        checks["redis"] = {"status": "error", "error": "Redis unavailable"}
+        if settings.APP_ENV.lower() == "production":
+            ready = False
 
-    # LLM/Groq API key validation (only checks if key is configured, not actual connectivity)
-    if settings.GROQ_API_KEY and settings.GROQ_API_KEY != "<YOUR_GROQ_API_KEY>":
-        health_status["checks"]["llm_api_key"] = {"status": "configured"}
+    if is_groq_key_configured(settings.GROQ_API_KEY):
+        checks["llm_api_key"] = {"status": "configured"}
     else:
-        health_status["checks"]["llm_api_key"] = {"status": "missing", "warning": "GROQ_API_KEY not set or using placeholder"}
+        checks["llm_api_key"] = {
+            "status": "missing",
+            "warning": "GROQ_API_KEY not set or using placeholder",
+        }
 
-    from fastapi import Response
-    return JSONResponse(content=health_status, status_code=200)
+    return {"ready": ready, "checks": checks, "timestamp": time.time()}
+
+
+@app.get("/api/v1/health")
+async def health_check():
+    """Comprehensive system health check - validates db, redis, and LLM key configuration."""
+    result = await _run_dependency_checks()
+    payload = {
+        "status": "ok" if result["ready"] else "degraded",
+        "app": settings.APP_NAME,
+        "checks": result["checks"],
+        "timestamp": result["timestamp"],
+    }
+    return JSONResponse(content=payload, status_code=200)
+
+
+@app.get("/api/v1/ready")
+async def readiness_check():
+    """Readiness probe - returns 200 only when required dependencies are accessible."""
+    result = await _run_dependency_checks()
+    status_code = 200 if result["ready"] else 503
+    payload = {
+        "status": "ready" if result["ready"] else "not_ready",
+        "app": settings.APP_NAME,
+        "checks": result["checks"],
+        "timestamp": result["timestamp"],
+    }
+    return JSONResponse(content=payload, status_code=status_code)

@@ -16,7 +16,7 @@ router = APIRouter()
 
 @router.get("/users", response_model=List[UserResponse])
 def get_users(
-    role: Optional[str] = None,
+    role: Optional[UserRole] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role([UserRole.ADMIN]))
 ):

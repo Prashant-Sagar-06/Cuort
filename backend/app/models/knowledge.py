@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import Column, String, Text, Integer, DateTime, ForeignKey, JSON
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import Vector
 from backend.app.database import Base
@@ -36,7 +36,7 @@ class KnowledgeChunk(Base):
     
     # 384 dimensions matches sentence-transformers/all-MiniLM-L6-v2
     embedding = Column(Vector(384), nullable=True)
-    metadata_json = Column(JSON, nullable=True)
+    metadata_json = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=True)
     
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 

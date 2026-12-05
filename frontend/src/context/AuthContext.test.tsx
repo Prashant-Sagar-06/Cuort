@@ -14,7 +14,7 @@ vi.mock('../services/api', () => ({
 
 // Test component that uses auth context
 const TestComponent = () => {
-  const { user, loading, login, register, logout } = useAuth()
+  const { user, loading } = useAuth()
 
   if (loading) return <div>Loading...</div>
   if (user) return <div data-testid="user-info">User: {user.email}</div>
@@ -93,7 +93,7 @@ describe('AuthContext', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('user-info')).toBeInTheDocument()
-      expect(screen.getByText(/Test User/)).toBeInTheDocument()
+      expect(screen.getByText(/test@example\.com/)).toBeInTheDocument()
     })
   })
 

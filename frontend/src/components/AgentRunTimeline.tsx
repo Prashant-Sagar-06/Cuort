@@ -159,7 +159,11 @@ export const AgentRunTimeline: React.FC<AgentRunTimelineProps> = ({ runs }) => {
                   <Clock className="w-3 h-3 text-zinc-500" />
                   {run.execution_time_ms}ms
                 </span>
-                <span className="px-1.5 py-0.2 rounded bg-emerald-950/40 text-emerald-300 border border-emerald-900/50 text-[9px] uppercase font-semibold">
+                <span className={`px-1.5 py-0.2 rounded text-[9px] uppercase font-semibold border ${
+                  run.status === 'failed'
+                    ? 'bg-rose-950/40 text-rose-300 border-rose-900/50'
+                    : 'bg-emerald-950/40 text-emerald-300 border-emerald-900/50'
+                }`}>
                   {run.status}
                 </span>
               </div>
