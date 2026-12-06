@@ -1,4 +1,3 @@
-import '@testing-library/jest-dom'
 import { vi } from 'vitest'
 
 // Mock localStorage
@@ -27,7 +26,7 @@ Object.defineProperty(window, 'matchMedia', {
 })
 
 // Mock ResizeObserver
-Object.defineProperty(global, 'ResizeObserver', {
+Object.defineProperty(globalThis, 'ResizeObserver', {
   value: vi.fn().mockImplementation(() => ({
     observe: vi.fn(),
     unobserve: vi.fn(),
@@ -36,7 +35,7 @@ Object.defineProperty(global, 'ResizeObserver', {
 })
 
 // Mock IntersectionObserver
-Object.defineProperty(global, 'IntersectionObserver', {
+Object.defineProperty(globalThis, 'IntersectionObserver', {
   value: vi.fn().mockImplementation(() => ({
     observe: vi.fn(),
     unobserve: vi.fn(),

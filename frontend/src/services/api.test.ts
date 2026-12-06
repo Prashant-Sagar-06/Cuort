@@ -1,4 +1,5 @@
-import { api, User, Ticket, KnowledgeSearchResult, AdminAnalytics } from './api'
+import { api } from './api'
+import type { User, Ticket, KnowledgeSearchResult, AdminAnalytics } from './api'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Mock axios
@@ -17,7 +18,7 @@ vi.mock('axios', () => {
       defaults: {}
     }))
   }
-  return mockAxios
+  return { default: mockAxios }
 })
 
 describe('API Configuration', () => {

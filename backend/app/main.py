@@ -17,13 +17,17 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     # Initialize DB tables and pgvector extension on startup
     init_db()
-    app.state.redis = Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    redis_client = Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    app.state.redis = redis_client
     try:
         if settings.APP_ENV.lower() == "production":
-            await app.state.redis.ping()
+            await redis_client.ping()
         yield
     finally:
-        await app.state.redis.aclose()
+        try:
+            await redis_client.aclose()
+        finally:
+            app.state.redis = None
 
 app = FastAPI(
     title=settings.APP_NAME,

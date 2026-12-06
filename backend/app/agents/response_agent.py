@@ -85,9 +85,9 @@ def has_verifiable_citations(
             metadata = passage.get("metadata_json") or {}
             doc_page = _normalize_page(metadata.get("page"))
 
-            # Pages must match if either is provided
+            # Pages match if citation has no page (optional), or both pages are provided and equal
             pages_match = (
-                (normalized_page is None and doc_page is None) or
+                normalized_page is None or
                 (normalized_page is not None and doc_page is not None and normalized_page == doc_page)
             )
 

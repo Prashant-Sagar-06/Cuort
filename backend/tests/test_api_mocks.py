@@ -102,10 +102,14 @@ class TestRootEndpoint:
 class TestAuthEndpoints:
     """Authentication endpoint tests."""
 
+    @staticmethod
+    def unique_email(prefix):
+        return f'{prefix}-{uuid4().hex}@test.com'
+
     def test_register_user_success(self, client):
         """Test successful user registration."""
         response = client.post('/api/v1/auth/register', json={
-            'email': 'newuser@test.com',
+            'email': self.unique_email('newuser'),
             'password': 'SecurePass123!',
             'full_name': 'New User'
         })
@@ -113,16 +117,18 @@ class TestAuthEndpoints:
 
     def test_register_duplicate_email(self, client):
         """Test registration with duplicate email fails."""
+        email = self.unique_email('duplicate')
+
         # First registration
         client.post('/api/v1/auth/register', json={
-            'email': 'duplicate@test.com',
+            'email': email,
             'password': 'SecurePass123!',
             'full_name': 'First User'
         })
 
         # Duplicate should fail
         response = client.post('/api/v1/auth/register', json={
-            'email': 'duplicate@test.com',
+            'email': email,
             'password': 'SecurePass123!',
             'full_name': 'Second User'
         })
@@ -130,15 +136,17 @@ class TestAuthEndpoints:
 
     def test_login_success(self, client):
         """Test successful login."""
+        email = self.unique_email('login')
+
         # Register user first
         client.post('/api/v1/auth/register', json={
-            'email': 'login@test.com',
+            'email': email,
             'password': 'SecurePass123!',
             'full_name': 'Login User'
         })
 
         response = client.post('/api/v1/auth/login', json={
-            'email': 'login@test.com',
+            'email': email,
             'password': 'SecurePass123!'
         })
         assert response.status_code == 200
@@ -147,15 +155,17 @@ class TestAuthEndpoints:
 
     def test_login_wrong_password(self, client):
         """Test login with wrong password fails."""
+        email = self.unique_email('wrongpass')
+
         # Register user
         client.post('/api/v1/auth/register', json={
-            'email': 'wrongpass@test.com',
+            'email': email,
             'password': 'CorrectPass123!',
             'full_name': 'Test User'
         })
 
         response = client.post('/api/v1/auth/login', json={
-            'email': 'wrongpass@test.com',
+            'email': email,
             'password': 'WrongPass123!'
         })
         assert response.status_code == 401
@@ -163,7 +173,7 @@ class TestAuthEndpoints:
     def test_login_nonexistent_user(self, client):
         """Test login with non-existent user fails."""
         response = client.post('/api/v1/auth/login', json={
-            'email': 'nonexistent@test.com',
+            'email': self.unique_email('nonexistent'),
             'password': 'SomePassword123!'
         })
         assert response.status_code == 401
@@ -171,7 +181,7 @@ class TestAuthEndpoints:
     def test_password_length_validation_minimum(self, client):
         """Test password must meet minimum length (12 chars)."""
         response = client.post('/api/v1/auth/register', json={
-            'email': 'shortpass@test.com',
+            'email': self.unique_email('shortpass'),
             'password': 'Short123!',  # 9 chars - too short
             'full_name': 'Test User'
         })
@@ -180,7 +190,7 @@ class TestAuthEndpoints:
     def test_password_length_validation_maximum(self, client):
         """Test password must not exceed maximum length (128 chars)."""
         response = client.post('/api/v1/auth/register', json={
-            'email': 'longpass@test.com',
+            'email': self.unique_email('longpass'),
             'password': 'a' * 129,  # 129 chars - too long
             'full_name': 'Test User'
         })
@@ -189,7 +199,7 @@ class TestAuthEndpoints:
     def test_password_length_validation_valid(self, client):
         """Test password of valid length (12-128 chars) is accepted."""
         response = client.post('/api/v1/auth/register', json={
-            'email': 'validpass@test.com',
+            'email': self.unique_email('validpass'),
             'password': 'ValidPass123!@#',  # 15 chars - valid
             'full_name': 'Test User'
         })
@@ -203,7 +213,7 @@ class TestAuthEndpoints:
     def test_register_missing_fields(self, client):
         """Test registration with missing required fields."""
         response = client.post('/api/v1/auth/register', json={
-            'email': 'incomplete@test.com'
+            'email': self.unique_email('incomplete')
             # Missing password and full_name
         })
         assert response.status_code == 422

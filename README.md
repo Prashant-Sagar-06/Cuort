@@ -8,9 +8,9 @@ AI output is a draft. Support staff review and approve customer-facing replies, 
 
 ```mermaid
 flowchart LR
-    Browser[React and TypeScript] -->|HTTPS, same origin| Proxy[Caddy reverse proxy]
-    Proxy --> Web[Nginx static frontend]
-    Proxy --> API[FastAPI]
+    Browser[React and TypeScript] --> Web[Nginx static frontend]
+    Web --> API[FastAPI]
+    Browser -->|same-origin /api/v1| Web
     API --> DB[(PostgreSQL and pgvector)]
     API --> Redis[(Redis rate limits)]
     API --> Agents[LangGraph ticket workflow]
@@ -54,27 +54,19 @@ The workflow is implemented as five LangGraph nodes: intake, classification, kno
 
 ## Run With Docker Compose
 
-Requirements: Docker Desktop with the Compose plugin, and a Groq API key if AI processing is needed.
-
-1. Copy the example environment file:
+Requirements: Docker Desktop with the Compose plugin. From PowerShell, start the complete stack with:
 
    ```powershell
-   Copy-Item .env.example .env
+   .\start.ps1
    ```
 
-2. Set `POSTGRES_PASSWORD` to a unique URL-safe value and `JWT_SECRET_KEY` to a random secret of at least 32 characters. Keep `.env` private and untracked. Set `GROQ_API_KEY` only when enabling model-backed processing. `GROQ_API_KEY` is a backend secret; never use a `VITE_` prefix for secrets.
+On first run, the script creates an untracked `.env` with unique database and JWT secrets, then builds and waits for the API, database, Redis, and frontend to become healthy. Open `http://localhost:5173`. The API is also available at `http://localhost:8000`; its interactive docs are at `/docs`.
 
-3. Start the services:
+If you set `POSTGRES_PASSWORD` yourself, use URL-safe characters because Compose embeds it in the API's database connection URL.
 
-   ```powershell
-   docker compose up --build -d
-   ```
+To enable model-generated ticket replies, set `GROQ_API_KEY` in `.env` and restart with `docker compose up --build -d`. Without a provider key, accounts, tickets, messages, and human support replies remain available, but model-backed processing is not.
 
-4. Open `https://localhost`. Caddy uses its local certificate authority for the local hostname; the browser may ask you to trust that local certificate.
-
-For a public deployment, set `DOMAIN` to a hostname whose DNS points to the server and allow inbound TCP ports 80 and 443 (plus UDP 443 for HTTP/3). Caddy provisions and renews public certificates. The API and data services are not published directly to the host by Compose.
-
-Compose constructs the API's database URL from the PostgreSQL settings. Use a URL-safe database password so it can be embedded in that URL. When running the API outside Compose, set `DATABASE_URL` to a valid PostgreSQL connection string.
+This Compose setup is for local development: the API and PostgreSQL are bound to the local machine, and Redis is private to the Compose network. For a public deployment, use a properly configured HTTPS reverse proxy, production secrets, and HTTPS CORS origins; do not expose the database or Redis publicly.
 
 ## Provision Staff
 
@@ -114,6 +106,7 @@ Run frontend checks locally:
 ```powershell
 Set-Location frontend
 npm ci
+npm run test:run
 npm run lint
 npm run build
 ```

@@ -12,6 +12,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./vitest.setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
+    exclude: ['**/node_modules/**', '**/dist/**', '**/cypress/**', '**/eslint/**'],
     coverage: {
       reporter: ['text', 'json', 'html'],
       exclude: ['src/test/', 'src/vitesvitest.*'],

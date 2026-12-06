@@ -198,10 +198,29 @@ def test_rag_end_to_end_response_generation():
     """Test end-to-end RAG response generation with vector search."""
 
     # Mock embedding to avoid external API calls
-    with patch('backend.app.services.knowledge_service.SentenceTransformer') as mock_st:
+    with patch('backend.app.services.knowledge_service.SentenceTransformer') as mock_st, \
+         patch('backend.app.agents.intake_agent.ChatGroq') as mock_intake, \
+         patch('backend.app.agents.classification_agent.ChatGroq') as mock_classification, \
+         patch('backend.app.agents.response_agent.ChatGroq') as mock_response:
         mock_model = MagicMock()
         mock_model.encode.return_value = [[0.1] * 384]
         mock_st.return_value = mock_model
+        mock_intake.return_value.invoke.return_value = MagicMock(content=(
+            '{"cleaned_complaint":"I want to know how many days I have to return my shoes.",'
+            '"summary":"The customer asks about the return window.",'
+            '"extracted_entities":{"customer_goal":"understand return policy"}}'
+        ))
+        mock_classification.return_value.invoke.return_value = MagicMock(content=(
+            '{"category":"General Inquiry","priority":"low","sentiment":"Neutral",'
+            '"confidence":0.5,"is_critical":false,"is_sensitive":false,'
+            '"reason":"The customer asks a routine policy question."}'
+        ))
+        mock_response.return_value.invoke.return_value = MagicMock(content=(
+            '{"suggested_reply":"Customers may return items within 30 days of delivery.",'
+            '"citations":[{"document_title":"Return Guidelines","page":1,'
+            '"excerpt":"within 30 days of delivery"}],'
+            '"is_fully_grounded":true,"confidence":0.9}'
+        ))
 
         # Ingest policy first
         pdf_data = create_sample_policy_pdf()

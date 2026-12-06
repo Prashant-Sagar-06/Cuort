@@ -23,7 +23,10 @@ def generate_embedding(text: str) -> List[float]:
     """Generate normalized 384-dimensional dense vector."""
     model = get_embedding_model()
     embedding = model.encode(text, normalize_embeddings=True)
-    return embedding.tolist()
+    values = embedding.tolist() if hasattr(embedding, "tolist") else embedding
+    if len(values) == 1 and isinstance(values[0], (list, tuple)):
+        values = values[0]
+    return [float(value) for value in values]
 
 def extract_text_from_pdf(file_bytes: bytes) -> List[Dict[str, Any]]:
     """Extract text page-by-page from PDF bytes using PyMuPDF."""
